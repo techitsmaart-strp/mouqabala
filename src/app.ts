@@ -257,6 +257,10 @@ async function finish() {
 function renderReport(r: ReportReply) {
   const arc = $('ringArc') as unknown as SVGCircleElement;
   $('ringTxt').textContent = String(r.overall);
+  const v = $('verdict');
+  const [cls, label] = r.overall >= 80 ? ['stamp--green', 'Prêt'] : r.overall >= 60 ? ['stamp--gold', 'Presque prêt'] : ['', 'À retravailler'];
+  v.className = `stamp verdict land ${cls}`;
+  v.innerHTML = `<small>Mouqabala · bilan</small>${label}<small>${r.overall} / 100</small>`;
   requestAnimationFrame(() => arc.setAttribute('stroke-dashoffset', String(327 - (327 * r.overall) / 100)));
   const labels: [keyof ReportReply['scores'], string][] = [['clarity', 'Clarté'], ['coherence', 'Cohérence'], ['confidence', 'Assurance'], ['concision', 'Concision']];
   $('bars').innerHTML = labels.map(([k, l]) => `<div class="bar"><span>${l}</span><i><span data-w="${r.scores[k]}" style="width:0"></span></i><b>${r.scores[k]}</b></div>`).join('');

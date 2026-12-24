@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Simulation d’entretien — Mouqabala</title>
   <meta name="description" content="Passez une simulation d’entretien Campus France ou visa F-1 face à un interlocuteur virtuel, avec indices et coaching en darija." />
-  <meta name="theme-color" content="#fbf8f3" />
+  <meta name="theme-color" content="#0f3a2c" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 </head>
 <body>
@@ -21,9 +21,10 @@
     <section class="setup" id="setup" aria-labelledby="setupTitle">
       <div class="wrap">
         <p class="eyebrow">Préparer la séance</p>
-        <h1 id="setupTitle">Parlez-nous de votre demande.</h1>
+        <h1 id="setupTitle">Votre demande, <em>en quelques lignes.</em></h1>
         <p class="lead">Ces informations restent sur votre appareil. Elles permettent à l’interlocuteur de vous poser des questions qui vous concernent, et aux exemples de réponses de rester fidèles à votre réalité.</p>
         <form class="panel steps" id="setupForm" novalidate>
+          <div class="form-head"><span>Formulaire de préparation · <b>simulation</b></span><span>Réf. MQ-2026</span></div>
           <div class="field">
             <span class="legend">Quel entretien préparez-vous ?</span>
             <div class="choices choices--tracks" role="radiogroup" id="trackChoices"></div>
@@ -57,7 +58,7 @@
           <div class="field"><label for="f-after">Votre projet, après ou au retour</label><textarea class="input" id="f-after" name="after" maxlength="400"></textarea></div>
           <div class="setup__foot">
             <p>Outil d’entraînement indépendant, non affilié à Campus France ni à aucune ambassade. Vos réponses sont transmises à un service d’IA uniquement pour mener la séance.</p>
-            <button class="btn btn--ink" type="submit">Entrer dans la salle</button>
+            <button class="btn btn--ink" type="submit">Entrer dans la salle <span class="arrow">→</span></button>
           </div>
           <p class="status" id="setupError" role="alert"></p>
         </form>
@@ -114,15 +115,16 @@
     <section class="report hidden" id="report" aria-labelledby="reportTitle">
       <div class="wrap">
         <p class="eyebrow">Bilan de la séance</p>
-        <h1 id="reportTitle" style="font-size:clamp(32px,4vw,46px);margin:10px 0 28px">Voici où vous en êtes.</h1>
+        <h1 id="reportTitle">Voici où <em>vous en êtes.</em></h1>
         <div class="panel">
+          <span class="stamp verdict hidden" id="verdict" aria-live="polite"></span>
           <div class="report__top">
-            <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" fill="none" stroke="#e3ded4" stroke-width="10"/><circle id="ringArc" cx="60" cy="60" r="52" fill="none" stroke="#1f6f63" stroke-width="10" stroke-linecap="round" stroke-dasharray="327" stroke-dashoffset="327" transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1.2s ease"/><text id="ringTxt" x="60" y="68" text-anchor="middle" font-family="Fraunces, serif" font-size="30" fill="#13233f">0</text></svg>
+            <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" fill="none" stroke="#ebe3d1" stroke-width="10"/><circle id="ringArc" cx="60" cy="60" r="52" fill="none" stroke="#0f3a2c" stroke-width="10" stroke-linecap="round" stroke-dasharray="327" stroke-dashoffset="327" transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1.2s ease"/><text id="ringTxt" x="60" y="68" text-anchor="middle" font-family="Instrument Serif, serif" font-size="40" fill="#17201c">0</text></svg>
             <div class="bars" id="bars"></div>
           </div>
           <div class="lists">
-            <div class="rtl"><h3 style="margin-bottom:10px">نقاط القوة</h3><ul id="strengths"></ul></div>
-            <div class="rtl"><h3 style="margin-bottom:10px">شنو خاصك تخدم عليه</h3><ul id="improve"></ul></div>
+            <div class="rtl"><h3>نقاط القوة</h3><ul id="strengths"></ul></div>
+            <div class="rtl"><h3>شنو خاصك تخدم عليه</h3><ul id="improve"></ul></div>
           </div>
           <div class="qa" id="qa"></div>
           <div class="setup__foot" style="margin-top:28px">
