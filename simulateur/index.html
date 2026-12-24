@@ -21,15 +21,12 @@
     <section class="setup" id="setup" aria-labelledby="setupTitle">
       <div class="wrap">
         <p class="eyebrow">Préparer la séance</p>
-        <h1 id="setupTitle">Parlez-nous de votre projet.</h1>
+        <h1 id="setupTitle">Parlez-nous de votre demande.</h1>
         <p class="lead">Ces informations restent sur votre appareil. Elles permettent à l’interlocuteur de vous poser des questions qui vous concernent, et aux exemples de réponses de rester fidèles à votre réalité.</p>
         <form class="panel steps" id="setupForm" novalidate>
           <div class="field">
             <span class="legend">Quel entretien préparez-vous ?</span>
-            <div class="choices" role="radiogroup">
-              <div class="choice"><input type="radio" name="track" id="t1" value="campus-france" checked /><label for="t1"><b>Entretien Campus France</b><span>En français · Mme Laurent</span></label></div>
-              <div class="choice"><input type="radio" name="track" id="t2" value="us-f1" /><label for="t2"><b>US student visa (F-1)</b><span>In English · Officer Daniels</span></label></div>
-            </div>
+            <div class="choices choices--tracks" role="radiogroup" id="trackChoices"></div>
           </div>
           <div class="field">
             <span class="legend">Niveau d’exigence</span>
@@ -49,13 +46,15 @@
           <div class="grid2">
             <div class="field"><label for="f-name">Prénom</label><input class="input" id="f-name" name="name" autocomplete="given-name" maxlength="80" required /></div>
             <div class="field"><label for="f-city">Ville</label><input class="input" id="f-city" name="city" maxlength="80" placeholder="Casablanca" /></div>
-            <div class="field"><label for="f-studies">Études actuelles ou dernier diplôme</label><input class="input" id="f-studies" name="studies" maxlength="200" placeholder="Licence en informatique, 3e année" /></div>
-            <div class="field"><label for="f-program">Formation visée</label><input class="input" id="f-program" name="program" maxlength="200" placeholder="Master en science des données" required /></div>
-            <div class="field"><label for="f-school">Établissement visé</label><input class="input" id="f-school" name="school" maxlength="200" placeholder="Université de Lyon" /></div>
-            <div class="field"><label for="f-funding">Financement</label><input class="input" id="f-funding" name="funding" maxlength="300" placeholder="Mes parents, avec un garant" /><small>Restez exact : les exemples de réponses n’inventeront jamais de montant.</small></div>
+            <div class="field"><label for="f-situation">Situation actuelle</label><input class="input" id="f-situation" name="situation" maxlength="200" /><small>Vos études ou votre emploi aujourd’hui.</small></div>
+            <div class="field"><label for="f-purpose">Objet de la demande</label><input class="input" id="f-purpose" name="purpose" maxlength="200" required /><small>Formation, voyage, emploi, regroupement familial…</small></div>
+            <div class="field"><label for="f-host">Qui vous reçoit</label><input class="input" id="f-host" name="host" maxlength="200" /><small>Établissement, entreprise, personne ou hébergement.</small></div>
+            <div class="field"><label for="f-stay">Dates et durée prévues</label><input class="input" id="f-stay" name="stay" maxlength="200" /></div>
+            <div class="field"><label for="f-funding">Financement</label><input class="input" id="f-funding" name="funding" maxlength="300" /><small>Restez exact : les exemples n’inventeront jamais de montant.</small></div>
+            <div class="field"><label for="f-ties">Attaches au Maroc</label><input class="input" id="f-ties" name="ties" maxlength="300" /><small>Famille, emploi, logement, projet.</small></div>
           </div>
-          <div class="field"><label for="f-why">Pourquoi cette formation, avec vos mots</label><textarea class="input" id="f-why" name="why" maxlength="400"></textarea></div>
-          <div class="field"><label for="f-after">Projet après la formation</label><textarea class="input" id="f-after" name="after" maxlength="400"></textarea></div>
+          <div class="field"><label for="f-why">Pourquoi cette démarche, avec vos mots</label><textarea class="input" id="f-why" name="why" maxlength="400"></textarea></div>
+          <div class="field"><label for="f-after">Votre projet, après ou au retour</label><textarea class="input" id="f-after" name="after" maxlength="400"></textarea></div>
           <div class="setup__foot">
             <p>Outil d’entraînement indépendant, non affilié à Campus France ni à aucune ambassade. Vos réponses sont transmises à un service d’IA uniquement pour mener la séance.</p>
             <button class="btn btn--ink" type="submit">Entrer dans la salle</button>

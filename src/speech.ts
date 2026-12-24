@@ -59,3 +59,43 @@ export function listen(lang: string, onText: (text: string, final: boolean) => v
   r.start();
   return () => { try { r.stop(); } catch { /* already stopped */ } };
 }
+
+/* ---------- natural AI voice (Gemini TTS through /api/voice) ---------- */
+const audioCache = new Map<string, string>();
+let current: HTMLAudioElement | null = null;
+let actx: AudioContext | null = null;
+
+/** Plays the officer's line with the natural voice. Resolves false if it could not be played (caller falls back). */
+export async function speakNatural(text: string, track: string, onLevel: (v: number) => void): Promise<boolean> {
+  const key = `${track}|${text}`;
+  let url = audioCache.get(key);
+  if (!url) {
+    try {
+      const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text }) });
+      if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('audio/')) return false;
+      url = URL.createObjectURL(await res.blob());
+      audioCache.set(key, url);
+    } catch { return false; }
+  }
+  return new Promise((resolve) => {
+    const a = new Audio(url);
+    current = a;
+    let raf = 0;
+    try {
+      actx ??= new AudioContext();
+      const src = actx.createMediaElementSource(a);
+      const an = actx.createAnalyser(); an.fftSize = 512;
+      src.connect(an); an.connect(actx.destination);
+      const buf = new Uint8Array(an.fftSize);
+      const tick = () => { an.getByteTimeDomainData(buf); let s = 0; for (const x of buf) s += (x - 128) ** 2; onLevel(Math.min(1, Math.sqrt(s / buf.length) / 40)); raf = requestAnimationFrame(tick); };
+      tick();
+    } catch { /* no analyser: lips use the fallback rhythm */ }
+    const done = (ok: boolean) => { cancelAnimationFrame(raf); onLevel(0); if (current === a) current = null; resolve(ok); };
+    a.onended = () => done(true);
+    a.onerror = () => done(false);
+    void actx?.resume();
+    a.play().catch(() => done(false));
+  });
+}
+
+export function stopNatural() { current?.pause(); current = null; }

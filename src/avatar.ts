@@ -99,6 +99,9 @@ export class Officer {
   }
   /** Called on each spoken word boundary (or by the fallback timer) to animate the lips. */
   syllable() { this.mouthShape = 1 + Math.floor(Math.random() * 4); this.mouthUntil = performance.now() + 90 + Math.random() * 80; }
+  /** Drive the lips from the real audio level (0 to 1). */
+  level(v: number) { this.audioLevel = v; }
+  private audioLevel = -1;
   set(m: Mood) { this.mood = m; if (m === 'thinking') { this.gaze.tx = 5; this.gaze.ty = -4; } else { this.gaze.tx = 0; this.gaze.ty = 0; } }
   destroy() { cancelAnimationFrame(this.raf); }
   private loop(now: number) {
@@ -120,7 +123,9 @@ export class Officer {
     this.gaze.x += (this.gaze.tx - this.gaze.x) * 0.08; this.gaze.y += (this.gaze.ty - this.gaze.y) * 0.08;
     this.pupils.forEach((p) => { p.setAttribute('cx', this.gaze.x.toFixed(2)); p.setAttribute('cy', this.gaze.y.toFixed(2)); });
     // lips
-    if (this.mood === 'speaking' && now > this.mouthUntil) { if (Math.random() < 0.35) this.mouthShape = 0; else this.syllable(); this.mouthUntil = now + 80 + Math.random() * 90; }
+    if (this.mood === 'speaking' && this.audioLevel >= 0) {
+      this.mouthShape = this.audioLevel < 0.08 ? 0 : this.audioLevel < 0.25 ? 1 : this.audioLevel < 0.45 ? (Math.random() < 0.5 ? 3 : 4) : 2;
+    } else if (this.mood === 'speaking' && now > this.mouthUntil) { if (Math.random() < 0.35) this.mouthShape = 0; else this.syllable(); this.mouthUntil = now + 80 + Math.random() * 90; }
     if (this.mood !== 'speaking') this.mouthShape = 0;
     this.lip.setAttribute('d', MOUTHS[this.mouthShape] ?? MOUTHS[0]!);
     this.raf = requestAnimationFrame(this.loop);

@@ -1,17 +1,17 @@
 import './style.css';
 import { Officer, type Look } from './avatar';
-import { speak, stopSpeaking, listen, canListen } from './speech';
-import { TRACKS, LIMITS, clean, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
+import { speak, stopSpeaking, listen, canListen, speakNatural, stopNatural } from './speech';
+import { TRACKS, LIMITS, PROFILE_KEYS, emptyProfile, clean, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
 import { offlineNext, offlineHint, offlineExample, offlineReport } from './offline';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const STORE = 'mouqabala.profile.v1';
+const STORE = 'mouqabala.profile.v2';
 
 /* ---------- state ---------- */
 let track: TrackId = 'campus-france';
 let level: Level = 'neutral';
 let mode: 'practice' | 'exam' = 'practice';
-let profile: Profile = { name: '', city: '', studies: '', program: '', school: '', why: '', funding: '', after: '' };
+let profile: Profile = emptyProfile();
 let history: Turn[] = [];
 let snapshots: Turn[][] = [];
 let officer: Officer | null = null;
@@ -60,20 +60,42 @@ function setOffline(v: boolean) {
 const req = (action: Action): OfficerRequest => ({ track, level, action, profile, history });
 
 /* ---------- setup ---------- */
+const GROUP = { france: 'France', europe: 'Europe', usa: 'États-Unis' } as const;
+function renderTracks(selected: TrackId) {
+  $('trackChoices').innerHTML = (Object.keys(TRACKS) as TrackId[]).map((id, i) => {
+    const t = TRACKS[id];
+    return `<div class="choice"><input type="radio" name="track" id="tr${i}" value="${id}" ${id === selected ? 'checked' : ''} /><label for="tr${i}"><i>${GROUP[t.group]} · ${t.lang === 'fr' ? 'en français' : 'in English'}</i><b>${t.label}</b><span>${t.short}</span></label></div>`;
+  }).join('');
+  $('trackChoices').addEventListener('change', () => placeholders(selectedTrack()));
+  placeholders(selected);
+}
+function selectedTrack(): TrackId {
+  const v = document.querySelector<HTMLInputElement>('input[name=track]:checked')?.value;
+  return (Object.keys(TRACKS) as TrackId[]).find((t) => t === v) ?? 'campus-france';
+}
+/** Example placeholders adapt to the chosen interview. */
+function placeholders(id: TrackId) {
+  const f = TRACKS[id].fields;
+  for (const k of PROFILE_KEYS) { const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${k}"]`); const ph = f[k]; if (el && ph) el.placeholder = ph; }
+}
 function loadProfile() {
-  try { const raw = localStorage.getItem(STORE); if (raw) profile = { ...profile, ...(JSON.parse(raw) as Partial<Profile>) }; } catch { /* storage unavailable */ }
-  for (const [k, v] of Object.entries(profile)) { const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${k}"]`); if (el) el.value = v; }
+  try {
+    const raw = localStorage.getItem(STORE);
+    if (raw) { const saved = JSON.parse(raw) as Record<string, unknown>; for (const k of PROFILE_KEYS) { const v = saved[k]; if (typeof v === 'string') profile[k] = clean(v, LIMITS.field); } }
+  } catch { /* storage unavailable */ }
+  for (const k of PROFILE_KEYS) { const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${k}"]`); if (el) el.value = profile[k]; }
   const p = new URLSearchParams(location.search).get('parcours');
-  if (p === 'us-f1' || p === 'campus-france') { const r = document.querySelector<HTMLInputElement>(`input[name=track][value="${p}"]`); if (r) r.checked = true; }
+  renderTracks((Object.keys(TRACKS) as TrackId[]).find((t) => t === p) ?? 'campus-france');
 }
 
 $('setupForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target as HTMLFormElement);
   const g = (k: string, m: number = LIMITS.field) => clean(f.get(k), m);
-  profile = { name: g('name', 80), city: g('city', 80), studies: g('studies'), program: g('program'), school: g('school'), why: g('why'), funding: g('funding'), after: g('after') };
-  if (!profile.name || !profile.program) { $('setupError').textContent = 'Indiquez au moins votre prénom et la formation visée.'; return; }
-  const t = g('track'); track = t === 'us-f1' ? 'us-f1' : 'campus-france';
+  profile = emptyProfile();
+  for (const k of PROFILE_KEYS) profile[k] = g(k, k === 'name' || k === 'city' ? 80 : LIMITS.field);
+  if (!profile.name || !profile.purpose) { $('setupError').textContent = 'Indiquez au moins votre prénom et l’objet de votre demande.'; return; }
+  track = selectedTrack();
   const l = g('level'); level = l === 'friendly' || l === 'tough' ? l : 'neutral';
   mode = g('mode') === 'exam' ? 'exam' : 'practice';
   try { localStorage.setItem(STORE, JSON.stringify(profile)); } catch { /* ignore */ }
@@ -101,8 +123,11 @@ function setState(s: 'speaking' | 'listening' | 'thinking' | 'idle') {
 async function say(text: string) {
   $('subsWho').textContent = TRACKS[track].officer;
   $('subs').textContent = text;
-  setState('speaking');
-  await speak(text, TRACKS[track].speechLang, () => officer?.syllable());
+  setState('thinking');
+  let started = false;
+  const natural = offline ? false : await speakNatural(text, track, (v) => { if (!started) { started = true; setState('speaking'); } officer?.level(v); });
+  officer?.level(-1);
+  if (!natural) { setState('speaking'); await speak(text, TRACKS[track].speechLang, () => officer?.syllable()); }
   setState('listening');
 }
 
@@ -122,7 +147,7 @@ async function startRoom() {
   $<HTMLTextAreaElement>('answer').placeholder = t.lang === 'fr' ? 'Parlez avec le micro, ou écrivez votre réponse ici…' : 'Use the mic, or type your answer here…';
   $('sendBtn').textContent = t.lang === 'fr' ? 'Envoyer la réponse' : 'Send answer';
   officer?.destroy();
-  officer = new Officer($('officer'), (track === 'us-f1' ? 'daniels' : 'laurent') as Look, true);
+  officer = new Officer($('officer'), TRACKS[track].look as Look, true);
   show('room');
   progress();
   await nextTurn();
@@ -161,6 +186,7 @@ $('sendBtn').addEventListener('click', async () => {
 });
 
 $('repeatBtn').addEventListener('click', () => { if (!busy) void say(lastOfficer(history)); });
+window.addEventListener('pagehide', () => { stopNatural(); stopSpeaking(); });
 
 $('hintBtn').addEventListener('click', async () => {
   if (busy) return; busy = true; lockControls(true);
@@ -196,7 +222,7 @@ $('retryBtn').addEventListener('click', async () => {
 $('micBtn').addEventListener('click', () => {
   const btn = $('micBtn');
   if (stopMic) { stopMic(); return; }
-  stopSpeaking(); setState('listening');
+  stopSpeaking(); stopNatural(); setState('listening');
   const ta = $<HTMLTextAreaElement>('answer');
   const base = ta.value ? ta.value.trim() + ' ' : '';
   btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true');
@@ -219,7 +245,7 @@ $('endBtn').addEventListener('click', () => { if (!busy) void finish(); });
 
 /* ---------- report ---------- */
 async function finish() {
-  stopSpeaking(); stopMic?.();
+  stopSpeaking(); stopNatural(); stopMic?.();
   busy = true; lockControls(true); setState('thinking');
   const d = history.some((t) => t.role === 'candidate') ? await ask('report') : null;
   const r = d ? asReport(d) : offlineReport(req('report'));
