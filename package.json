@@ -1,0 +1,23 @@
+{
+  "name": "mouqabala",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "preview": "wrangler pages dev dist"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
+  },
+  "dependencies": {
+    "@fontsource/fraunces": "5.3.2",
+    "@fontsource/inter": "5.3.2",
+    "@fontsource/noto-kufi-arabic": "5.3.1"
+  }
+}

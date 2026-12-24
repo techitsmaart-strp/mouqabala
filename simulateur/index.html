@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Simulation d’entretien — Mouqabala</title>
+  <meta name="description" content="Passez une simulation d’entretien Campus France ou visa F-1 face à un interlocuteur virtuel, avec indices et coaching en darija." />
+  <meta name="theme-color" content="#fbf8f3" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/"><i>م</i>Mouqabala</a>
+      <span class="status" id="mode" aria-live="polite"></span>
+    </div>
+  </header>
+
+  <main class="app">
+    <!-- 1. setup -->
+    <section class="setup" id="setup" aria-labelledby="setupTitle">
+      <div class="wrap">
+        <p class="eyebrow">Préparer la séance</p>
+        <h1 id="setupTitle">Parlez-nous de votre projet.</h1>
+        <p class="lead">Ces informations restent sur votre appareil. Elles permettent à l’interlocuteur de vous poser des questions qui vous concernent, et aux exemples de réponses de rester fidèles à votre réalité.</p>
+        <form class="panel steps" id="setupForm" novalidate>
+          <div class="field">
+            <span class="legend">Quel entretien préparez-vous ?</span>
+            <div class="choices" role="radiogroup">
+              <div class="choice"><input type="radio" name="track" id="t1" value="campus-france" checked /><label for="t1"><b>Entretien Campus France</b><span>En français · Mme Laurent</span></label></div>
+              <div class="choice"><input type="radio" name="track" id="t2" value="us-f1" /><label for="t2"><b>US student visa (F-1)</b><span>In English · Officer Daniels</span></label></div>
+            </div>
+          </div>
+          <div class="field">
+            <span class="legend">Niveau d’exigence</span>
+            <div class="choices" role="radiogroup">
+              <div class="choice"><input type="radio" name="level" id="l1" value="friendly" /><label for="l1"><b>Bienveillant</b><span>Il reformule si vous hésitez</span></label></div>
+              <div class="choice"><input type="radio" name="level" id="l2" value="neutral" checked /><label for="l2"><b>Neutre</b><span>Comme un jour ordinaire</span></label></div>
+              <div class="choice"><input type="radio" name="level" id="l3" value="tough" /><label for="l3"><b>Exigeant</b><span>Il relance et vérifie tout</span></label></div>
+            </div>
+          </div>
+          <div class="field">
+            <span class="legend">Mode</span>
+            <div class="choices" role="radiogroup">
+              <div class="choice"><input type="radio" name="mode" id="m1" value="practice" checked /><label for="m1"><b>Entraînement</b><span>Aide et conseil après chaque réponse</span></label></div>
+              <div class="choice"><input type="radio" name="mode" id="m2" value="exam" /><label for="m2"><b>Examen blanc</b><span>Sans aide, bilan à la fin</span></label></div>
+            </div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label for="f-name">Prénom</label><input class="input" id="f-name" name="name" autocomplete="given-name" maxlength="80" required /></div>
+            <div class="field"><label for="f-city">Ville</label><input class="input" id="f-city" name="city" maxlength="80" placeholder="Casablanca" /></div>
+            <div class="field"><label for="f-studies">Études actuelles ou dernier diplôme</label><input class="input" id="f-studies" name="studies" maxlength="200" placeholder="Licence en informatique, 3e année" /></div>
+            <div class="field"><label for="f-program">Formation visée</label><input class="input" id="f-program" name="program" maxlength="200" placeholder="Master en science des données" required /></div>
+            <div class="field"><label for="f-school">Établissement visé</label><input class="input" id="f-school" name="school" maxlength="200" placeholder="Université de Lyon" /></div>
+            <div class="field"><label for="f-funding">Financement</label><input class="input" id="f-funding" name="funding" maxlength="300" placeholder="Mes parents, avec un garant" /><small>Restez exact : les exemples de réponses n’inventeront jamais de montant.</small></div>
+          </div>
+          <div class="field"><label for="f-why">Pourquoi cette formation, avec vos mots</label><textarea class="input" id="f-why" name="why" maxlength="400"></textarea></div>
+          <div class="field"><label for="f-after">Projet après la formation</label><textarea class="input" id="f-after" name="after" maxlength="400"></textarea></div>
+          <div class="setup__foot">
+            <p>Outil d’entraînement indépendant, non affilié à Campus France ni à aucune ambassade. Vos réponses sont transmises à un service d’IA uniquement pour mener la séance.</p>
+            <button class="btn btn--ink" type="submit">Entrer dans la salle</button>
+          </div>
+          <p class="status" id="setupError" role="alert"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- 2. room -->
+    <section class="room hidden" id="room" aria-label="Salle d’entretien">
+      <div class="wrap">
+        <div class="room__bar">
+          <div><h2 id="roomTitle">Entretien</h2><small id="roomSub"></small></div>
+          <div class="progress" id="progress" aria-hidden="true"></div>
+        </div>
+        <div class="room__grid">
+          <div>
+            <div class="call">
+              <div class="call__officer" id="officer"></div>
+              <span class="call__rec">SIMULATION</span>
+              <span class="call__tag"><span class="dot"></span><b id="officerName"></b> · <span id="officerState">en ligne</span></span>
+              <div class="self" id="self"><button class="btn btn--ghost" type="button" id="camBtn" style="min-height:36px;padding:6px 12px;font-size:12px">Activer ma caméra</button></div>
+            </div>
+            <div class="subs" aria-live="polite"><b id="subsWho">Interlocuteur</b><span id="subs">…</span></div>
+            <div class="answer">
+              <label class="sr" for="answer">Votre réponse</label>
+              <textarea class="input" id="answer" placeholder="Parlez avec le micro, ou écrivez votre réponse ici…"></textarea>
+              <div class="controls">
+                <button class="mic" type="button" id="micBtn" aria-pressed="false" aria-label="Répondre au micro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+                <span class="status grow" id="micStatus"></span>
+                <button class="btn btn--ghost" type="button" id="repeatBtn">Réécouter</button>
+                <button class="btn btn--ink" type="button" id="sendBtn">Envoyer la réponse</button>
+              </div>
+            </div>
+          </div>
+          <aside class="coach" aria-label="Coaching">
+            <div class="panel" id="helpPanel">
+              <h3>Besoin d’aide ?</h3>
+              <div class="helpbtns">
+                <button class="btn btn--ghost" type="button" id="hintBtn">Un indice <small>ce qu’il cherche</small></button>
+                <button class="btn btn--ghost" type="button" id="exampleBtn">Un exemple de réponse <small>à partir de votre projet</small></button>
+                <button class="btn btn--ghost" type="button" id="retryBtn">Réessayer <small>la même question</small></button>
+              </div>
+            </div>
+            <div class="panel">
+              <h3>Coaching</h3>
+              <div id="coachOut"><p class="empty">Les conseils apparaîtront ici, en darija.</p></div>
+            </div>
+            <button class="btn btn--line" type="button" id="endBtn">Terminer et voir le bilan</button>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. report -->
+    <section class="report hidden" id="report" aria-labelledby="reportTitle">
+      <div class="wrap">
+        <p class="eyebrow">Bilan de la séance</p>
+        <h1 id="reportTitle" style="font-size:clamp(32px,4vw,46px);margin:10px 0 28px">Voici où vous en êtes.</h1>
+        <div class="panel">
+          <div class="report__top">
+            <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" fill="none" stroke="#e3ded4" stroke-width="10"/><circle id="ringArc" cx="60" cy="60" r="52" fill="none" stroke="#1f6f63" stroke-width="10" stroke-linecap="round" stroke-dasharray="327" stroke-dashoffset="327" transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1.2s ease"/><text id="ringTxt" x="60" y="68" text-anchor="middle" font-family="Fraunces, serif" font-size="30" fill="#13233f">0</text></svg>
+            <div class="bars" id="bars"></div>
+          </div>
+          <div class="lists">
+            <div class="rtl"><h3 style="margin-bottom:10px">نقاط القوة</h3><ul id="strengths"></ul></div>
+            <div class="rtl"><h3 style="margin-bottom:10px">شنو خاصك تخدم عليه</h3><ul id="improve"></ul></div>
+          </div>
+          <div class="qa" id="qa"></div>
+          <div class="setup__foot" style="margin-top:28px">
+            <p>Refaites la même séance pour mesurer vos progrès, ou changez de niveau d’exigence.</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn--line" type="button" id="againBtn">Recommencer</button><button class="btn btn--ink" type="button" id="newBtn">Nouvelle simulation</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/src/app.ts"></script>
+</body>
+</html>
