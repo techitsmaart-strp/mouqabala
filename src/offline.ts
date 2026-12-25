@@ -185,12 +185,26 @@ export function offlineReport(r: OfficerRequest): ReportReply {
   };
 }
 
-/** Without the AI service, the mentor chat points to the help that works offline. */
+/** Without the AI service, the mentor still reviews a pasted draft answer; otherwise it points to the buttons that work offline. */
 export function offlineMentor(r: OfficerRequest): MentorReply {
+  const lang = L(r.coachLang);
+  const words = r.message.split(/\s+/).filter(Boolean).length;
+  const isQuestion = /\?\s*$|^(how|what|why|when|can|should|is|do|comment|pourquoi|quoi|quand|est-ce|dois|faut|كيفاش|علاش|شنو|واش|فين|chno|kifach|3lach|wach)\b/i.test(r.message.trim());
+  if (words >= 6 && !isQuestion) {
+    const T = TIPS[lang];
+    const notes: string[] = [];
+    if (words > 120) notes.push(T.long);
+    if (/\b(euh|heu|um+|uh+)\b/i.test(r.message)) notes.push(T.filler);
+    if (!/(parce que|car|because|since|pour|so that|afin|as)\b/i.test(r.message)) notes.push(T.why);
+    const head = { darija: 'قريت الجواب ديالك:', fr: 'J’ai relu votre réponse :', en: 'I read your answer:' }[lang];
+    const ok = { darija: 'الجواب واضح وفيه السبب. حافظ على نفس الطريقة، وقولو بهدوء.', fr: 'Elle est claire et donne la raison. Gardez cette structure et dites-la calmement.', en: 'It is clear and gives the reason. Keep this structure and say it calmly.' }[lang];
+    const tail = { darija: 'ملاحظة: المنتور الذكي غادي يعطيك تحليل أعمق ملي يتفعّل.', fr: 'Le mentor IA donnera une analyse plus fine une fois activé.', en: 'The AI mentor will give a deeper review once it is enabled.' }[lang];
+    return { reply: `${head}\n${notes.length ? notes.map((n) => '• ' + n).join('\n') : ok}\n\n${tail}` };
+  }
   const t = {
-    darija: 'المنتور الذكي ماخدامش دابا (الوضع الأساسي). جرّب "Un indice" باش تفهم السؤال، ولا "Un exemple de réponse" باش تشوف جواب نموذجي مبني على الملف ديالك.',
-    fr: 'Le mentor IA n’est pas disponible pour le moment (mode essentiel). Utilisez « Un indice » pour comprendre la question, ou « Un exemple de réponse » pour une réponse modèle fondée sur votre situation.',
-    en: 'The AI mentor is not available right now (essential mode). Use "Un indice" to understand the question, or "Un exemple de réponse" for a model answer based on your situation.',
+    darija: 'المنتور الذكي ماخدامش دابا، ولكن تقدر: تضغط "Indice" باش نشرح ليك السؤال، "Exemple de réponse" باش تشوف جواب نموذجي، ولا تلصق هنا الجواب ديالك ونقراه ليك.',
+    fr: 'Le mentor IA n’est pas encore activé. En attendant : « Indice » explique la question, « Exemple de réponse » propose une réponse modèle, et vous pouvez coller ici votre réponse pour que je la relise.',
+    en: 'The AI mentor is not enabled yet. Meanwhile: "Indice" explains the question, "Exemple de réponse" gives a model answer, and you can paste your answer here for me to review.',
   } as const;
-  return { reply: t[L(r.coachLang)] };
+  return { reply: t[lang] };
 }

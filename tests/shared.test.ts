@@ -79,5 +79,7 @@ describe('mentor', () => {
     expect(parseRequest({ ...base, action: 'mentor', message: '' }).ok).toBe(false);
     const p = parseRequest({ ...base, action: 'mentor', coachLang: 'fr', message: 'Je stresse beaucoup' });
     expect(p.ok && offlineMentor(p.value).reply).toMatch(/mentor/);
+    const d = parseRequest({ ...base, action: 'mentor', coachLang: 'en', message: 'I want to visit Paris with my wife for ten days in May' });
+    expect(d.ok && offlineMentor(d.value).reply).toMatch(/I read your answer[\s\S]*why/);
   });
 });
