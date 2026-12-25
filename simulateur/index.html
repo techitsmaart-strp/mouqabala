@@ -38,10 +38,20 @@
             </div>
           </div>
           <div class="field">
+            <span class="legend">Langue du mentor</span>
+            <div class="choices" role="radiogroup">
+              <div class="choice"><input type="radio" name="coach" id="c1" value="darija" checked /><label for="c1"><b>الدارجة</b><span>Darija</span></label></div>
+              <div class="choice"><input type="radio" name="coach" id="c2" value="fr" /><label for="c2"><b>Français</b><span>Explications en français</span></label></div>
+              <div class="choice"><input type="radio" name="coach" id="c3" value="en" /><label for="c3"><b>English</b><span>Explanations in English</span></label></div>
+              <div class="choice"><input type="radio" name="coach" id="c4" value="ar" /><label for="c4"><b>العربية</b><span>Arabe standard</span></label></div>
+            </div>
+            <small>L’entretien reste dans sa langue réelle. Le mentor n’intervient que lorsque c’est utile, ou quand vous l’appelez.</small>
+          </div>
+          <div class="field">
             <span class="legend">Mode</span>
             <div class="choices" role="radiogroup">
-              <div class="choice"><input type="radio" name="mode" id="m1" value="practice" checked /><label for="m1"><b>Entraînement</b><span>Aide et conseil après chaque réponse</span></label></div>
-              <div class="choice"><input type="radio" name="mode" id="m2" value="exam" /><label for="m2"><b>Examen blanc</b><span>Sans aide, bilan à la fin</span></label></div>
+              <div class="choice"><input type="radio" name="mode" id="m1" value="practice" checked /><label for="m1"><b>Entraînement</b><span>Avec le mentor à vos côtés</span></label></div>
+              <div class="choice"><input type="radio" name="mode" id="m2" value="exam" /><label for="m2"><b>Examen blanc</b><span>Seul face à l’interlocuteur, bilan à la fin</span></label></div>
             </div>
           </div>
           <div class="grid2">
@@ -73,39 +83,44 @@
           <div class="progress" id="progress" aria-hidden="true"></div>
         </div>
         <div class="room__grid">
-          <div>
+          <div class="stage">
             <div class="call">
               <div class="call__officer" id="officer"></div>
               <span class="call__rec">SIMULATION</span>
               <span class="call__tag"><span class="dot"></span><b id="officerName"></b> · <span id="officerState">en ligne</span></span>
-              <div class="self" id="self"><button class="btn btn--ghost" type="button" id="camBtn" style="min-height:36px;padding:6px 12px;font-size:12px">Activer ma caméra</button></div>
+              <div class="self" id="self"><button class="btn btn--ghost cam" type="button" id="camBtn">Activer ma caméra</button></div>
             </div>
-            <div class="subs" aria-live="polite"><b id="subsWho">Interlocuteur</b><span id="subs">…</span></div>
-            <div class="answer">
-              <label class="sr" for="answer">Votre réponse</label>
-              <textarea class="input" id="answer" placeholder="Parlez avec le micro, ou écrivez votre réponse ici…"></textarea>
-              <div class="controls">
-                <button class="mic" type="button" id="micBtn" aria-pressed="false" aria-label="Répondre au micro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-                <span class="status grow" id="micStatus"></span>
-                <button class="btn btn--ghost" type="button" id="repeatBtn">Réécouter</button>
-                <button class="btn btn--ink" type="button" id="sendBtn">Envoyer la réponse</button>
-              </div>
+            <div class="callbar">
+              <button class="mic" type="button" id="micBtn" aria-pressed="false" aria-label="Couper le micro" title="Couper ou réactiver le micro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+              <span class="status grow" id="micStatus" aria-live="polite"></span>
+              <button class="btn hangup" type="button" id="endBtn">Terminer l’entretien</button>
             </div>
           </div>
-          <aside class="coach" aria-label="Coaching">
-            <div class="panel" id="helpPanel">
-              <h3>Besoin d’aide ?</h3>
-              <div class="helpbtns">
-                <button class="btn btn--ghost" type="button" id="hintBtn">Un indice <small>ce qu’il cherche</small></button>
-                <button class="btn btn--ghost" type="button" id="exampleBtn">Un exemple de réponse <small>à partir de votre projet</small></button>
-                <button class="btn btn--ghost" type="button" id="retryBtn">Réessayer <small>la même question</small></button>
+          <aside class="side" aria-label="Notes et coaching">
+            <div class="panel notes">
+              <h3>Notes de l’entretien</h3>
+              <ol class="transcript" id="transcript" aria-live="polite"></ol>
+              <p class="live hidden" id="live"></p>
+              <form class="composer" id="composer">
+                <label class="sr" for="answer">Votre réponse</label>
+                <textarea class="input" id="answer" rows="1" placeholder="Vos paroles s’affichent ici en direct. Vous pouvez aussi écrire."></textarea>
+                <button class="send" type="submit" id="sendBtn" aria-label="Envoyer la réponse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+              </form>
+            </div>
+            <div class="panel mentor" id="helpPanel">
+              <h3>Votre mentor <span class="mentor__lang" id="mentorLang"></span></h3>
+              <div class="chips">
+                <button class="chip" type="button" id="hintBtn">Indice</button>
+                <button class="chip" type="button" id="exampleBtn">Exemple de réponse</button>
+                <button class="chip" type="button" id="retryBtn">Réessayer</button>
               </div>
+              <ol class="thread" id="coachOut" aria-live="polite"></ol>
+              <form class="composer" id="mentorForm">
+                <label class="sr" for="mentorMsg">Message au mentor</label>
+                <textarea class="input" id="mentorMsg" rows="1" maxlength="1500" placeholder="Écrivez ou collez un message pour le mentor…"></textarea>
+                <button class="send" type="submit" id="mentorSend" aria-label="Envoyer au mentor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+              </form>
             </div>
-            <div class="panel">
-              <h3>Coaching</h3>
-              <div id="coachOut"><p class="empty">Les conseils apparaîtront ici, en darija.</p></div>
-            </div>
-            <button class="btn btn--line" type="button" id="endBtn">Terminer et voir le bilan</button>
           </aside>
         </div>
       </div>
@@ -123,8 +138,8 @@
             <div class="bars" id="bars"></div>
           </div>
           <div class="lists">
-            <div class="rtl"><h3>نقاط القوة</h3><ul id="strengths"></ul></div>
-            <div class="rtl"><h3>شنو خاصك تخدم عليه</h3><ul id="improve"></ul></div>
+            <div id="strengthsBox"><h3 id="strengthsTitle">نقاط القوة</h3><ul id="strengths"></ul></div>
+            <div id="improveBox"><h3 id="improveTitle">شنو خاصك تخدم عليه</h3><ul id="improve"></ul></div>
           </div>
           <div class="qa" id="qa"></div>
           <div class="setup__foot" style="margin-top:28px">

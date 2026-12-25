@@ -1,8 +1,8 @@
 import './style.css';
 import { Officer, type Look } from './avatar';
-import { speak, stopSpeaking, listen, canListen, speakNatural, stopNatural } from './speech';
-import { TRACKS, LIMITS, PROFILE_KEYS, emptyProfile, clean, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
-import { offlineNext, offlineHint, offlineExample, offlineReport } from './offline';
+import { speak, stopSpeaking, canListen, speakNatural, stopNatural, Listener, micLevel, type ListenState } from './speech';
+import { TRACKS, LIMITS, PROFILE_KEYS, COACH_LANGS, emptyProfile, clean, isRepeatRequest, isExplainRequest, isRtl, type CoachLang, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
+import { offlineNext, offlineHint, offlineExample, offlineReport, offlineMentor } from './offline';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'mouqabala.profile.v2';
@@ -11,13 +11,17 @@ const STORE = 'mouqabala.profile.v2';
 let track: TrackId = 'campus-france';
 let level: Level = 'neutral';
 let mode: 'practice' | 'exam' = 'practice';
+let coachLang: CoachLang = 'darija';
+let mentorBusy = false;
 let profile: Profile = emptyProfile();
 let history: Turn[] = [];
 let snapshots: Turn[][] = [];
 let officer: Officer | null = null;
 let offline = false;
 let busy = false;
-let stopMic: (() => void) | null = null;
+let listener: Listener | null = null;
+let stopLevel: (() => void) | null = null;
+let inSession = false;
 
 /* ---------- reply validation (the server answer is untrusted too) ---------- */
 const str = (v: unknown, max = 1200) => clean(v, max);
@@ -37,9 +41,9 @@ const asReport = (o: Record<string, unknown>): ReportReply => {
   };
 };
 
-async function ask(action: Action): Promise<Record<string, unknown> | null> {
+async function ask(action: Action, message = ''): Promise<Record<string, unknown> | null> {
   if (offline) return null;
-  const body: OfficerRequest = { track, level, action, profile, history: history.slice(-LIMITS.turns) };
+  const body: OfficerRequest = { track, level, coachLang, action, message, profile, history: history.slice(-LIMITS.turns) };
   try {
     const ctrl = new AbortController();
     const t = window.setTimeout(() => ctrl.abort(), 28000);
@@ -57,7 +61,7 @@ function setOffline(v: boolean) {
   $('mode').innerHTML = v ? '<span class="badge">Mode essentiel · coach hors ligne</span>' : '';
 }
 
-const req = (action: Action): OfficerRequest => ({ track, level, action, profile, history });
+const req = (action: Action, message = ''): OfficerRequest => ({ track, level, coachLang, action, message, profile, history });
 
 /* ---------- setup ---------- */
 const GROUP = { france: 'France', europe: 'Europe', usa: 'États-Unis' } as const;
@@ -98,6 +102,7 @@ $('setupForm').addEventListener('submit', (e) => {
   track = selectedTrack();
   const l = g('level'); level = l === 'friendly' || l === 'tough' ? l : 'neutral';
   mode = g('mode') === 'exam' ? 'exam' : 'practice';
+  coachLang = COACH_LANGS.find((c) => c === g('coach')) ?? 'darija';
   try { localStorage.setItem(STORE, JSON.stringify(profile)); } catch { /* ignore */ }
   void startRoom();
 });
@@ -121,17 +126,78 @@ function setState(s: 'speaking' | 'listening' | 'thinking' | 'idle') {
 }
 
 async function say(text: string) {
-  $('subsWho').textContent = TRACKS[track].officer;
-  $('subs').textContent = text;
+  listener?.pause();
   setState('thinking');
   let started = false;
   const natural = offline ? false : await speakNatural(text, track, (v) => { if (!started) { started = true; setState('speaking'); } officer?.level(v); });
   officer?.level(-1);
   if (!natural) { setState('speaking'); await speak(text, TRACKS[track].speechLang, () => officer?.syllable()); }
   setState('listening');
+  if (!busy && inSession) listener?.resume();
 }
 
+/* ---------- live microphone (meeting style) ---------- */
+const MIC_TEXT: Record<ListenState, [string, string]> = {
+  listening: ['Micro ouvert · répondez quand vous êtes prêt, naturellement.', 'Mic on · answer whenever you are ready.'],
+  hearing: ['Je vous écoute… une courte pause, et votre réponse part.', 'Listening… pause briefly and your answer is sent.'],
+  sending: ['Réponse envoyée.', 'Answer sent.'],
+  paused: ['L’interlocuteur parle…', 'The officer is speaking…'],
+  muted: ['Micro coupé · réactivez-le, ou écrivez votre réponse.', 'Mic muted · unmute, or type your answer.'],
+  denied: ['Accès au micro refusé : autorisez-le dans votre navigateur, ou écrivez vos réponses.', 'Microphone access denied: allow it in your browser, or type your answers.'],
+  unsupported: ['Ce navigateur ne permet pas la conversation vocale : écrivez vos réponses. Chrome ou Edge sont recommandés.', 'This browser does not support voice conversation: type your answers. Chrome or Edge recommended.'],
+};
+function micState(s: ListenState) {
+  const fr = TRACKS[track].lang === 'fr';
+  $('micStatus').textContent = (MIC_TEXT[s] ?? MIC_TEXT.listening)[fr ? 0 : 1];
+  const btn = $('micBtn');
+  btn.classList.toggle('muted', s === 'muted' || s === 'denied');
+  btn.classList.toggle('hearing', s === 'hearing');
+  btn.setAttribute('aria-pressed', String(s === 'muted'));
+  btn.setAttribute('aria-label', s === 'muted' ? (fr ? 'Réactiver le micro' : 'Unmute') : (fr ? 'Couper le micro' : 'Mute'));
+  if (s === 'denied' || s === 'unsupported') btn.classList.add('hidden');
+  if (s === 'hearing' && officer) setState('listening');
+}
+
+/* ---------- the mentor: a side conversation in the language the applicant chose ---------- */
+const UI: Record<CoachLang, { mentor: string; me: string; tip: string; hint: string; example: string; retry: string; exampleNote: string; strengths: string; improve: string; lang: string }> = {
+  darija: { mentor: 'المنتور', me: 'أنا', tip: 'ملاحظة', hint: 'توضيح', example: 'جواب نموذجي', retry: 'عاود جاوب على نفس السؤال، وطبّق النصيحة.', exampleNote: 'استلهم منو بالكلمات ديالك، وعمّر اللي بين [ ] بالمعلومات الحقيقية ديالك.', strengths: 'نقاط القوة', improve: 'شنو خاصك تخدم عليه', lang: 'الدارجة' },
+  fr: { mentor: 'Mentor', me: 'Moi', tip: 'Conseil', hint: 'Explication', example: 'Exemple de réponse', retry: 'Reprenez la même question en appliquant le conseil.', exampleNote: 'Inspirez-vous-en avec vos propres mots, et complétez les crochets avec vos vrais éléments.', strengths: 'Points forts', improve: 'À travailler', lang: 'Français' },
+  en: { mentor: 'Mentor', me: 'Me', tip: 'Tip', hint: 'Explanation', example: 'Example answer', retry: 'Answer the same question again, applying the tip.', exampleNote: 'Use it as inspiration in your own words, and fill the brackets with your real facts.', strengths: 'Strengths', improve: 'To work on', lang: 'English' },
+  ar: { mentor: 'المرشد', me: 'أنا', tip: 'ملاحظة', hint: 'توضيح', example: 'إجابة نموذجية', retry: 'أعد الإجابة عن السؤال نفسه مع تطبيق النصيحة.', exampleNote: 'استلهم منها بكلماتك الخاصة، واملأ ما بين [ ] بمعلوماتك الحقيقية.', strengths: 'نقاط القوة', improve: 'ما يجب العمل عليه', lang: 'العربية' },
+};
+function thread(html: string) { const t = $('coachOut'); t.insertAdjacentHTML('beforeend', html); t.scrollTop = t.scrollHeight; }
+function mentorSay(label: string, text: string, opts: { example?: boolean } = {}) {
+  $('coachOut').querySelector('.typing')?.remove();
+  // Example answers are in the interview language; everything else in the mentor's language.
+  const dir = !opts.example && isRtl(coachLang) ? ' dir="rtl" class="mentor-msg rtl"' : ` class="mentor-msg${opts.example ? ' example' : ''}"`;
+  thread(`<li${dir}><span class="lbl">${esc(UI[coachLang].mentor)} · ${esc(label)}</span>${esc(text)}</li>`);
+}
+function meSay(text: string) { thread(`<li class="me"><span class="lbl">${esc(UI[coachLang].me)}</span>${esc(text)}</li>`); }
+function mentorTyping() { thread('<li class="typing">…</li>'); }
 function coach(html: string) { $('coachOut').innerHTML = html; }
+
+/* ---------- notes panel: the conversation, like a meeting chat ---------- */
+function noteHTML(role: 'officer' | 'candidate', text: string) {
+  const fr = TRACKS[track].lang === 'fr';
+  const who = role === 'officer' ? TRACKS[track].officer : fr ? 'Vous' : 'You';
+  return `<li class="${role}"><small>${esc(who)}</small>${esc(text)}</li>`;
+}
+function renderNotes() {
+  const list = $('transcript');
+  list.innerHTML = history.map((t) => noteHTML(t.role, t.text)).join('');
+  list.scrollTop = list.scrollHeight;
+}
+function addNote(role: 'officer' | 'candidate', text: string) {
+  const list = $('transcript');
+  list.insertAdjacentHTML('beforeend', noteHTML(role, text));
+  list.scrollTop = list.scrollHeight;
+}
+function liveText(text: string) {
+  const el = $('live');
+  el.textContent = text;
+  el.classList.toggle('hidden', !text);
+  const list = $('transcript'); list.scrollTop = list.scrollHeight;
+}
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 
 async function startRoom() {
@@ -141,11 +207,19 @@ async function startRoom() {
   $('roomSub').textContent = `${t.place} · ${{ friendly: 'bienveillant', neutral: 'neutre', tough: 'exigeant' }[level]} · ${mode === 'practice' ? 'entraînement' : 'examen blanc'}`;
   $('officerName').textContent = t.officer;
   $('helpPanel').classList.toggle('hidden', mode === 'exam');
-  coach('<p class="empty">Les conseils apparaîtront ici, en darija.</p>');
-  $('micBtn').classList.toggle('hidden', !canListen());
-  $('micStatus').textContent = canListen() ? (t.lang === 'fr' ? 'Appuyez sur le micro pour répondre à voix haute.' : 'Press the mic to answer out loud.') : 'Micro non disponible dans ce navigateur : écrivez votre réponse.';
-  $<HTMLTextAreaElement>('answer').placeholder = t.lang === 'fr' ? 'Parlez avec le micro, ou écrivez votre réponse ici…' : 'Use the mic, or type your answer here…';
-  $('sendBtn').textContent = t.lang === 'fr' ? 'Envoyer la réponse' : 'Send answer';
+  coach('');
+  $('mentorLang').textContent = UI[coachLang].lang;
+  $<HTMLTextAreaElement>('mentorMsg').placeholder = { darija: 'كتب ولا لصق رسالة للمنتور…', fr: 'Écrivez ou collez un message pour le mentor…', en: 'Write or paste a message for the mentor…', ar: 'اكتب أو الصق رسالة للمرشد…' }[coachLang];
+  $('mentorMsg').setAttribute('dir', isRtl(coachLang) ? 'rtl' : 'ltr');
+  $('transcript').innerHTML = ''; liveText('');
+  $('micBtn').classList.remove('hidden', 'muted', 'hearing');
+  $<HTMLTextAreaElement>('answer').placeholder = t.lang === 'fr' ? 'Vos paroles s’affichent ici en direct. Vous pouvez aussi écrire.' : 'Your words appear here live. You can also type.';
+  endSession();
+  inSession = true;
+  listener = new Listener(t.speechLang, (text) => liveText(text), (text) => void sendAnswer(text), micState);
+  listener.start();
+  if (canListen()) { micState('paused'); void micLevel((v) => $('micBtn').style.setProperty('--lvl', v.toFixed(2))).then((stop) => { if (inSession) stopLevel = stop; else stop(); }); }
+  else micState('unsupported');
   officer?.destroy();
   officer = new Officer($('officer'), TRACKS[track].look as Look, true);
   show('room');
@@ -159,54 +233,82 @@ async function nextTurn() {
   const data = await ask('next');
   const r = data ? asNext(data) : offlineNext(req('next'));
   const reply = r.say ? r : offlineNext(req('next'));
-  if (mode === 'practice' && reply.feedback) coach(`<p class="tipbox rtl" dir="rtl"><span class="lbl">Conseil sur votre réponse</span>${esc(reply.feedback)}</p>`);
+  if (mode === 'practice' && reply.feedback) mentorSay(UI[coachLang].tip, reply.feedback);
   history.push({ role: 'officer', text: reply.say });
+  renderNotes();
   progress();
   await say(reply.say);
   busy = false; lockControls(false);
-  if (reply.done) window.setTimeout(() => void finish(), 900);
+  if (reply.done) { window.setTimeout(() => void finish(), 900); return; }
+  if (inSession) listener?.resume();
 }
 
 function lockControls(v: boolean) {
-  for (const id of ['sendBtn', 'hintBtn', 'exampleBtn', 'retryBtn', 'endBtn', 'repeatBtn']) $<HTMLButtonElement>(id).disabled = v;
+  for (const id of ['sendBtn', 'retryBtn', 'endBtn']) $<HTMLButtonElement>(id).disabled = v;
 }
 
-$('sendBtn').addEventListener('click', async () => {
-  if (busy) return;
-  stopMic?.();
+async function sendAnswer(raw: string) {
+  if (!inSession) return;
+  // A help request may still be loading: wait for it rather than losing the spoken answer.
+  while (busy) await new Promise((r) => window.setTimeout(r, 150));
   const ta = $<HTMLTextAreaElement>('answer');
-  const text = clean(ta.value, LIMITS.turn);
+  const text = clean(raw, LIMITS.turn);
   if (!text) { ta.focus(); return; }
+  listener?.pause();
+  ta.value = ''; liveText('');
+  // "What do you mean?": in practice mode the mentor explains on the side; the officer stays in role.
+  if (mode === 'practice' && isExplainRequest(text) && questionsAsked(history) > 0) {
+    meSay(text);
+    await explain();
+    if (inSession) listener?.resume();
+    return;
+  }
+  // Misheard? Just ask: the officer repeats the question, and nothing is scored.
+  if ((isRepeatRequest(text) || isExplainRequest(text)) && questionsAsked(history) > 0) {
+    addNote('candidate', text);
+    const fr = TRACKS[track].lang === 'fr';
+    const again = `${fr ? 'Bien sûr.' : 'Of course.'} ${lastOfficer(history)}`;
+    addNote('officer', again);
+    busy = true; lockControls(true);
+    await say(again);
+    busy = false; lockControls(false);
+    if (inSession) listener?.resume();
+    return;
+  }
   snapshots.push(history.slice());
   history.push({ role: 'candidate', text });
-  ta.value = '';
-  $('subsWho').textContent = TRACKS[track].lang === 'fr' ? 'Vous' : 'You';
-  $('subs').textContent = text;
+  renderNotes();
   await nextTurn();
+}
+$('composer').addEventListener('submit', (e) => { e.preventDefault(); void sendAnswer($<HTMLTextAreaElement>('answer').value); });
+// Typing takes over from the microphone until the answer is sent.
+$('answer').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendAnswer($<HTMLTextAreaElement>('answer').value); return; }
+  if (e.isTrusted && e.key.length === 1) listener?.holdForTyping();
 });
 
-$('repeatBtn').addEventListener('click', () => { if (!busy) void say(lastOfficer(history)); });
-window.addEventListener('pagehide', () => { stopNatural(); stopSpeaking(); });
+window.addEventListener('pagehide', () => { endSession(); stopNatural(); stopSpeaking(); });
 
-$('hintBtn').addEventListener('click', async () => {
-  if (busy) return; busy = true; lockControls(true);
-  coach('<p class="empty">…</p>');
+async function explain() {
+  if (mentorBusy) return; mentorBusy = true;
+  mentorTyping();
   const d = await ask('hint');
   const h = d ? asHint(d) : offlineHint(req('hint'));
   const v = h.focus || h.hint ? h : offlineHint(req('hint'));
-  coach(`<div class="tipbox rtl" dir="rtl"><span class="lbl">Indice</span><b>${esc(v.focus)}</b>\n${esc(v.hint)}</div>`);
-  busy = false; lockControls(false);
-});
+  mentorSay(UI[coachLang].hint, `${v.focus}\n${v.hint}`);
+  mentorBusy = false;
+}
+$('hintBtn').addEventListener('click', () => void explain());
 
 $('exampleBtn').addEventListener('click', async () => {
-  if (busy) return; busy = true; lockControls(true);
-  coach('<p class="empty">…</p>');
+  if (mentorBusy) return; mentorBusy = true;
+  mentorTyping();
   const d = await ask('example');
   const x = d ? asExample(d) : offlineExample(req('example'));
   const v = x.example ? x : offlineExample(req('example'));
-  const fr = TRACKS[track].lang === 'fr';
-  coach(`<div class="tipbox example"><span class="lbl">${fr ? 'Exemple de réponse' : 'Example answer'}</span>${esc(v.example)}</div><p class="status" style="margin-top:8px">${fr ? 'Inspirez-vous-en avec vos propres mots. Complétez les crochets avec vos vrais éléments.' : 'Use it as inspiration, in your own words. Fill the brackets with your real facts.'}</p>`);
-  busy = false; lockControls(false);
+  mentorSay(UI[coachLang].example, v.example, { example: true });
+  mentorSay(UI[coachLang].tip, UI[coachLang].exampleNote);
+  mentorBusy = false;
 });
 
 $('retryBtn').addEventListener('click', async () => {
@@ -214,24 +316,30 @@ $('retryBtn').addEventListener('click', async () => {
   const prev = snapshots.pop();
   if (!prev) { $<HTMLTextAreaElement>('answer').focus(); return; }
   history = prev;
+  renderNotes();
   progress();
-  coach('<p class="tipbox rtl" dir="rtl">عاود جاوب على نفس السؤال، وطبّق النصيحة.</p>');
+  mentorSay(UI[coachLang].tip, UI[coachLang].retry);
   await say(lastOfficer(history));
 });
 
-$('micBtn').addEventListener('click', () => {
-  const btn = $('micBtn');
-  if (stopMic) { stopMic(); return; }
-  stopSpeaking(); stopNatural(); setState('listening');
-  const ta = $<HTMLTextAreaElement>('answer');
-  const base = ta.value ? ta.value.trim() + ' ' : '';
-  btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true');
-  $('micStatus').textContent = TRACKS[track].lang === 'fr' ? 'Je vous écoute… appuyez à nouveau pour arrêter.' : 'Listening… press again to stop.';
-  stopMic = listen(TRACKS[track].speechLang, (text) => { ta.value = base + text; }, (err) => {
-    btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); stopMic = null;
-    $('micStatus').textContent = err && err !== 'no-speech' && err !== 'aborted' ? 'Micro indisponible : vous pouvez écrire votre réponse.' : (TRACKS[track].lang === 'fr' ? 'Relisez puis envoyez votre réponse.' : 'Review, then send your answer.');
-  });
-});
+/* Free conversation with the mentor: questions, pasted drafts, comments. */
+async function toMentor(raw: string) {
+  const text = clean(raw, LIMITS.turn);
+  if (!text || mentorBusy) return;
+  mentorBusy = true;
+  meSay(text);
+  mentorTyping();
+  const d = await ask('mentor', text);
+  const reply = d ? str(d.reply, 1500) : '';
+  mentorSay({ darija: 'جواب', fr: 'Réponse', en: 'Reply', ar: 'رد' }[coachLang], reply || offlineMentor(req('mentor', text)).reply);
+  mentorBusy = false;
+}
+$('mentorForm').addEventListener('submit', (e) => { e.preventDefault(); const ta = $<HTMLTextAreaElement>('mentorMsg'); void toMentor(ta.value); ta.value = ''; });
+$('mentorMsg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $<HTMLFormElement>('mentorForm').requestSubmit(); } });
+
+$('micBtn').addEventListener('click', () => { if (listener) listener.setMuted(!listener.muted); });
+
+function endSession() { inSession = false; listener?.stop(); listener = null; stopLevel?.(); stopLevel = null; }
 
 $('camBtn').addEventListener('click', async () => {
   try {
@@ -245,7 +353,7 @@ $('endBtn').addEventListener('click', () => { if (!busy) void finish(); });
 
 /* ---------- report ---------- */
 async function finish() {
-  stopSpeaking(); stopNatural(); stopMic?.();
+  endSession(); stopSpeaking(); stopNatural();
   busy = true; lockControls(true); setState('thinking');
   const d = history.some((t) => t.role === 'candidate') ? await ask('report') : null;
   const r = d ? asReport(d) : offlineReport(req('report'));
@@ -265,14 +373,17 @@ function renderReport(r: ReportReply) {
   const labels: [keyof ReportReply['scores'], string][] = [['clarity', 'Clarté'], ['coherence', 'Cohérence'], ['confidence', 'Assurance'], ['concision', 'Concision']];
   $('bars').innerHTML = labels.map(([k, l]) => `<div class="bar"><span>${l}</span><i><span data-w="${r.scores[k]}" style="width:0"></span></i><b>${r.scores[k]}</b></div>`).join('');
   requestAnimationFrame(() => document.querySelectorAll<HTMLElement>('#bars [data-w]').forEach((e) => { e.style.width = `${e.dataset.w}%`; }));
+  const rtl = isRtl(coachLang);
+  for (const id of ['strengthsBox', 'improveBox']) { $(id).classList.toggle('rtl', rtl); $(id).setAttribute('dir', rtl ? 'rtl' : 'ltr'); }
+  $('strengthsTitle').textContent = UI[coachLang].strengths; $('improveTitle').textContent = UI[coachLang].improve;
   $('strengths').innerHTML = r.strengths.map((s) => `<li>${esc(s)}</li>`).join('');
   $('improve').innerHTML = r.improve.map((s) => `<li>${esc(s)}</li>`).join('');
   const vl = { good: 'Solide', ok: 'Correct', weak: 'À retravailler' };
-  $('qa').innerHTML = r.answers.map((a) => `<div><span class="v ${a.verdict}">${vl[a.verdict]}</span><b>${esc(a.question)}</b><p class="rtl" dir="rtl">${esc(a.tip)}</p></div>`).join('');
+  $('qa').innerHTML = r.answers.map((a) => `<div><span class="v ${a.verdict}">${vl[a.verdict]}</span><b>${esc(a.question)}</b><p${isRtl(coachLang) ? ' class="rtl" dir="rtl"' : ''}>${esc(a.tip)}</p></div>`).join('');
 }
 
 $('againBtn').addEventListener('click', () => void startRoom());
-$('newBtn').addEventListener('click', () => { officer?.destroy(); officer = null; show('setup'); });
+$('newBtn').addEventListener('click', () => { endSession(); officer?.destroy(); officer = null; show('setup'); });
 
 loadProfile();
 if (window.speechSynthesis) { window.speechSynthesis.getVoices(); window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices(); }

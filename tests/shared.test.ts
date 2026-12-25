@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseRequest, LIMITS, TRACKS, type TrackId } from '../src/shared';
 import { offlineNext, offlineHint, offlineExample, offlineReport } from '../src/offline';
 
-const base = { track: 'campus-france', level: 'neutral', action: 'next', profile: { name: 'Salma', purpose: 'Master data' }, history: [] };
+const base = { track: 'campus-france', level: 'neutral', coachLang: 'darija', action: 'next', profile: { name: 'Salma', purpose: 'Master data' }, history: [] };
 type T = { role: 'officer' | 'candidate'; text: string };
 
 describe('parseRequest', () => {
@@ -48,5 +48,36 @@ describe('offline coach', () => {
     expect(offlineHint(req(upTo(1), 'hint')).focus).toMatch(/[\u0600-\u06FF]/);
     const rep = offlineReport(req([{ role: 'officer', text: 'q' }, { role: 'candidate', text: 'parce que je veux apprendre la data et travailler au Maroc ensuite' }], 'report'));
     expect(rep.overall).toBeGreaterThan(0); expect(rep.overall).toBeLessThanOrEqual(100);
+  });
+});
+
+import { isRepeatRequest } from '../src/shared';
+describe('repeat requests', () => {
+  it('recognises short requests to hear the question again, in French, English and Darija', () => {
+    for (const t of ['Pardon, vous pouvez répéter ?', 'Je n’ai pas compris', "Sorry, could you repeat the question?", 'Come again?', 'عاود عافاك', 'ما فهمتش']) expect(isRepeatRequest(t)).toBe(true);
+  });
+  it('does not treat real answers as repeat requests', () => {
+    for (const t of ['Je vais étudier la data à Lyon parce que je veux travailler dans une banque', 'My employer is paying for the trip', 'Deux ans, à partir de septembre']) expect(isRepeatRequest(t)).toBe(false);
+  });
+});
+
+import { isExplainRequest } from '../src/shared';
+import { offlineMentor } from '../src/offline';
+describe('mentor', () => {
+  it('recognises requests for an explanation', () => {
+    for (const t of ['Qu’est-ce que vous voulez dire ?', 'What do you mean?', 'شنو كتقصد؟', 'chno ya3ni had so2al']) expect(isExplainRequest(t)).toBe(true);
+    expect(isExplainRequest('Je veux travailler dans une banque marocaine après mon master')).toBe(false);
+  });
+  it('speaks the chosen language, and only when an answer needs work', () => {
+    const r = (coachLang: string, answer: string) => { const p = parseRequest({ ...base, coachLang, history: [{ role: 'officer', text: 'q' }, { role: 'candidate', text: answer }] }); if (!p.ok) throw new Error(); return p.value; };
+    expect(offlineNext(r('fr', 'Oui')).feedback).toMatch(/Réponse un peu courte/);
+    expect(offlineNext(r('en', 'Yes')).feedback).toMatch(/A bit short/);
+    expect(offlineNext(r('fr', 'Je choisis ce master parce que je veux devenir data scientist dans une banque à Casablanca')).feedback).toBe('');
+    expect(offlineHint({ ...r('en', 'x'), action: 'hint' }).focus).toMatch(/[a-z]/);
+  });
+  it('requires a message for the mentor chat', () => {
+    expect(parseRequest({ ...base, action: 'mentor', message: '' }).ok).toBe(false);
+    const p = parseRequest({ ...base, action: 'mentor', coachLang: 'fr', message: 'Je stresse beaucoup' });
+    expect(p.ok && offlineMentor(p.value).reply).toMatch(/mentor/);
   });
 });
