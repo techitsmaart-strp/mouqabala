@@ -4,7 +4,8 @@ Interview simulator for Moroccan students: Campus France interview (French) and 
 
 - Static site built with Vite and TypeScript, served by Cloudflare Pages.
 - `functions/api/officer.ts`: Pages Function that calls the Gemini API. Needs the secret `GEMINI_API_KEY` (optional `GEMINI_MODEL`). Without the key, the app runs in "mode essentiel" with a deterministic offline coach.
-- Camera preview stays local, never uploaded. Profile is stored only in the browser.
+
+
 - Independent training tool, not affiliated with Campus France, any embassy or the US Department of State.
 
 ```
