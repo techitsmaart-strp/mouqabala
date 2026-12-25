@@ -1,6 +1,6 @@
 import './style.css';
 import { Officer, type Look } from './avatar';
-import { speak, stopSpeaking, canListen, speakNatural, stopNatural, Listener, micLevel, type ListenState } from './speech';
+import { speak, stopSpeaking, canListen, speakNatural, stopNatural, Listener, micLevel, type ListenState, prefetchVoice } from './speech';
 import { TRACKS, LIMITS, PROFILE_KEYS, COACH_LANGS, emptyProfile, clean, isRepeatRequest, isExplainRequest, isRtl, type CoachLang, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
 import { offlineNext, offlineHint, offlineExample, offlineReport, offlineMentor } from './offline';
 
@@ -46,7 +46,8 @@ async function ask(action: Action, message = ''): Promise<Record<string, unknown
   const body: OfficerRequest = { track, level, coachLang, action, message, profile, history: history.slice(-LIMITS.turns) };
   try {
     const ctrl = new AbortController();
-    const t = window.setTimeout(() => ctrl.abort(), 28000);
+    // A live turn that takes too long falls back to the built-in officer, so the interview never stalls.
+    const t = window.setTimeout(() => ctrl.abort(), action === 'report' ? 28000 : 13000);
     const res = await fetch('/api/officer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
     window.clearTimeout(t);
     if (res.status === 503) { setOffline(true); return null; }
@@ -91,6 +92,12 @@ function loadProfile() {
   const p = new URLSearchParams(location.search).get('parcours');
   renderTracks((Object.keys(TRACKS) as TrackId[]).find((t) => t === p) ?? 'campus-france');
 }
+
+/* Fetch the greeting's voice while the applicant fills in the form, so the interview opens instantly. */
+let warmed = '';
+const warmGreeting = () => { const id = selectedTrack(); if (offline || warmed === id) return; warmed = id; prefetchVoice(TRACKS[id].intro, id); };
+$('setupForm').addEventListener('change', warmGreeting);
+window.setTimeout(warmGreeting, 1500);
 
 $('setupForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -230,7 +237,8 @@ async function startRoom() {
 async function nextTurn() {
   busy = true; lockControls(true);
   setState('thinking');
-  const data = await ask('next');
+  // The greeting is fixed text: no round trip, and its voice was fetched while the form was being filled.
+  const data = questionsAsked(history) === 0 ? null : await ask('next');
   const r = data ? asNext(data) : offlineNext(req('next'));
   const reply = r.say ? r : offlineNext(req('next'));
   if (mode === 'practice' && reply.feedback) mentorSay(UI[coachLang].tip, reply.feedback);

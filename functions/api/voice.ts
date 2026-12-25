@@ -10,6 +10,8 @@ const STYLE = {
   en: 'Read this as a calm, professional US consular officer, clear and neutral, at a natural pace:',
 } as const;
 const MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
+/** The first model that answered, kept for the life of this isolate so later lines skip retired ones. */
+let working: string | null = null;
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
@@ -63,13 +65,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
       contents: [{ parts: [{ text: `${STYLE[t.lang]}\n${text}` }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE[t.look] } } } },
     });
-    const models = env.GEMINI_TTS_MODEL ? [env.GEMINI_TTS_MODEL] : MODELS;
+    const models = env.GEMINI_TTS_MODEL ? [env.GEMINI_TTS_MODEL] : working ? [working, ...MODELS.filter((x) => x !== working)] : MODELS;
     let res: Response | null = null;
     for (const m of models) {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
         method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: payload,
       });
-      if (res.status !== 404) break;
+      if (res.status !== 404) { if (res.ok) working = m; break; }
     }
     if (!res || !res.ok) return json(502, { error: 'upstream', status: res?.status ?? 0 });
     const data = (await res.json()) as { candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[] };

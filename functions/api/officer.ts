@@ -116,17 +116,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const t = task(r);
   const model = env.GEMINI_MODEL || 'gemini-3.8-flash';
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25_000);
+  // Live turns must feel like a conversation: short budget and little thinking. The report can take longer.
+  const live = r.action !== 'report';
+  const timer = setTimeout(() => ctrl.abort(), live ? 12_000 : 25_000);
   try {
-    const payload = JSON.stringify({
+    const body = (thinking: boolean) => JSON.stringify({
       systemInstruction: { parts: [{ text: system(r) }] },
       contents: [{ role: 'user', parts: [{ text: `${transcript(r)}\n\nTASK\n${t.text}` }] }],
-      generationConfig: { temperature: r.action === 'report' ? 0.3 : 0.7, responseMimeType: 'application/json', responseSchema: t.schema },
+      generationConfig: {
+        temperature: live ? 0.7 : 0.3, responseMimeType: 'application/json', responseSchema: t.schema,
+        ...(thinking ? { thinkingConfig: { thinkingLevel: live ? 'low' : 'medium' } } : {}),
+      },
     });
+    let payload = body(true);
     const call = (m: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
       method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY ?? '' }, body: payload,
     });
     let res = await call(model);
+    // A model that does not accept the thinking setting answers 400: ask again with its defaults.
+    if (res.status === 400) { payload = body(false); res = await call(model); }
     // If the pinned model is retired, fall back to Google's alias for the latest Flash model.
     if (res.status === 404 && !env.GEMINI_MODEL) res = await call('gemini-flash-latest');
     if (!res.ok) return reply(502, { error: 'upstream', status: res.status });

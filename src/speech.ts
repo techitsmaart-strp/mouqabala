@@ -62,6 +62,19 @@ export function listen(lang: string, onText: (text: string, final: boolean) => v
 
 /* ---------- natural AI voice (Gemini TTS through /api/voice) ---------- */
 const audioCache = new Map<string, string>();
+/** Longest wait for the natural voice before the browser voice takes over, so the officer never goes quiet. */
+const VOICE_WAIT_MS = 4500;
+/** After two slow or failed lines in a row, the session keeps the browser voice. */
+let voiceMisses = 0;
+
+/** Fetch a line's audio ahead of time (the greeting, for example) so it plays instantly. */
+export function prefetchVoice(text: string, track: string) {
+  const key = `${track}|${text}`;
+  if (audioCache.has(key) || voiceMisses >= 2) return;
+  void fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text }) })
+    .then(async (res) => { if (res.ok && (res.headers.get('content-type') ?? '').startsWith('audio/')) audioCache.set(key, URL.createObjectURL(await res.blob())); else voiceMisses++; })
+    .catch(() => undefined);
+}
 let current: HTMLAudioElement | null = null;
 let actx: AudioContext | null = null;
 
@@ -71,11 +84,16 @@ export async function speakNatural(text: string, track: string, onLevel: (v: num
   let url = audioCache.get(key);
   if (!url) {
     try {
-      const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text }) });
-      if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('audio/')) return false;
+      if (voiceMisses >= 2) return false;
+      const ctrl = new AbortController();
+      const t = window.setTimeout(() => ctrl.abort(), VOICE_WAIT_MS);
+      const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text }), signal: ctrl.signal });
+      if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('audio/')) { window.clearTimeout(t); voiceMisses++; return false; }
       url = URL.createObjectURL(await res.blob());
+      window.clearTimeout(t);
       audioCache.set(key, url);
-    } catch { return false; }
+      voiceMisses = 0;
+    } catch { voiceMisses++; return false; }
   }
   return new Promise((resolve) => {
     const a = new Audio(url);
@@ -117,7 +135,7 @@ export class Listener {
     private onText: (text: string) => void,
     private onSubmit: (text: string) => void,
     private onState: (s: ListenState) => void,
-    private pauseMs = 1900,
+    private pauseMs = 1100,
   ) {}
   start() { if (!canListen()) { this.onState('unsupported'); return; } this.on = true; }
   /** Officer finished speaking: listen for the answer. */
@@ -154,7 +172,7 @@ export class Listener {
       this.onState('hearing');
       // Each new word resets the clock; a pause long enough sends the answer.
       window.clearTimeout(this.silence);
-      if (text) this.silence = window.setTimeout(() => this.submit(), this.pauseMs + (interim ? 500 : 0));
+      if (text) this.silence = window.setTimeout(() => this.submit(), this.pauseMs + (interim ? 350 : 0));
     };
     r.onerror = (e) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.on = false; this.onState('denied'); }
