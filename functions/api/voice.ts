@@ -7,16 +7,6 @@ interface Env { GEMINI_API_KEY?: string; GEMINI_TTS_MODEL?: string }
 const VOICE = { laurent: 'Kore', daniels: 'Charon' } as const;
 /** The mentor has its own warm voice, and speaks the language the applicant chose. */
 const MENTOR_VOICE = 'Sulafat';
-const MENTOR_STYLE: Record<CoachLang, string> = {
-  darija: 'Say this in natural Moroccan Darija, warmly and casually, like a friend talking on a video call:',
-  fr: 'Dis ceci en français, chaleureusement et naturellement, comme un ami en visio :',
-  en: 'Say this warmly and naturally, like a friend on a video call:',
-  ar: 'Say this in clear Modern Standard Arabic, warmly and naturally, like a friendly coach on a video call:',
-};
-const STYLE = {
-  fr: 'Lis ce texte comme une responsable d’entretien française, posée, professionnelle et bienveillante, à un rythme naturel :',
-  en: 'Read this as a calm, professional US consular officer, clear and neutral, at a natural pace:',
-} as const;
 const MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 /** The first model that answered, kept for the life of this isolate so later lines skip retired ones. */
 let working: string | null = null;
@@ -61,7 +51,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
 
   const t = TRACKS[track];
   // Same sentence, same voice: serve it from the cache instead of paying for it again.
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mentor ? `mentor|${lang}|${text}` : `${t.look}|${t.lang}|${text}`)))).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mentor ? `v2|mentor|${lang}|${text}` : `v2|${t.look}|${t.lang}|${text}`)))).map((b) => b.toString(16).padStart(2, '0')).join('');
   const cacheKey = new Request(`https://voice.local/${digest}.wav`);
   const cache = (caches as unknown as { default: Cache }).default;
   const cached = await cache.match(cacheKey);
@@ -72,7 +62,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const timer = setTimeout(() => ctrl.abort(), 25_000);
   try {
     const payload = JSON.stringify({
-      contents: [{ parts: [{ text: `${mentor ? MENTOR_STYLE[lang] : STYLE[t.lang]}\n${text}` }] }],
+      // Only the words to say: a style instruction in the text can be read out loud by the voice model.
+      contents: [{ parts: [{ text }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: mentor ? MENTOR_VOICE : VOICE[t.look] } } } },
     });
     const models = env.GEMINI_TTS_MODEL ? [env.GEMINI_TTS_MODEL] : working ? [working, ...MODELS.filter((x) => x !== working)] : MODELS;
