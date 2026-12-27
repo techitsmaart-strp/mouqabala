@@ -148,7 +148,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // Live turns must feel like a conversation: the fast Flash-Lite model first, with almost no thinking.
   // The final report can take longer and uses the stronger Flash models first. Busy or retired models are skipped.
   const live = r.action !== 'report';
-  const models = env.GEMINI_MODEL ? [env.GEMINI_MODEL] : ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+  // Fast models first, retried once when busy (Google answers 503 under load), then the slower Flash models.
+  const models = env.GEMINI_MODEL ? [env.GEMINI_MODEL] : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
   const deadline = Date.now() + (live ? 12_000 : 26_000);
   /** Which models were tried, with status and time: returned on failure, never contains the key or the text. */
   const tried: string[] = [];
@@ -179,6 +180,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       } catch { tried.push(`${m}:timeout:${Date.now() - t0}ms`); res = null; if (Date.now() < deadline - 800) continue; break; }
       tried.push(`${m}:${res.status}:${Date.now() - t0}ms`);
       if (![404, 429, 500, 503].includes(res.status) || Date.now() > deadline - 800) break;
+      await new Promise((ok) => setTimeout(ok, 250));
     }
     if (!res) return reply(504, { error: 'timeout', tried });
     if (!res.ok) return reply(502, { error: 'upstream', status: res.status, tried });
