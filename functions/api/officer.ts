@@ -148,6 +148,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // Live turns must feel like a conversation: short budget and little thinking. The report can take longer.
   const live = r.action !== 'report';
   const timer = setTimeout(() => ctrl.abort(), live ? 12_000 : 25_000);
+  /** Which models were tried, with status and time: returned on failure, never contains the key or the text. */
+  const tried: string[] = [];
   try {
     const body = (thinking: boolean) => JSON.stringify({
       systemInstruction: { parts: [{ text: t.system }] },
@@ -162,13 +164,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     });
     let res: Response | null = null;
     for (const m of models) {
-      res = await call(m, true);
-      // A model that refuses the thinking setting answers 400: ask it again with its defaults.
-      if (res.status === 400) res = await call(m, false);
+      const t0 = Date.now();
+      try {
+        res = await call(m, true);
+        // A model that refuses the thinking setting answers 400: ask it again with its defaults.
+        if (res.status === 400) res = await call(m, false);
+      } catch { tried.push(`${m}:abort:${Date.now() - t0}ms`); throw new Error('timeout'); }
+      tried.push(`${m}:${res.status}:${Date.now() - t0}ms`);
       if (![404, 429, 500, 503].includes(res.status)) break;
     }
     if (!res) return reply(502, { error: 'upstream', status: 0 });
-    if (!res.ok) return reply(502, { error: 'upstream', status: res.status });
+    if (!res.ok) return reply(502, { error: 'upstream', status: res.status, tried });
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
     let out: unknown;
@@ -176,7 +182,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (!out || typeof out !== 'object') return reply(502, { error: 'shape' });
     return reply(200, out);
   } catch {
-    return reply(504, { error: 'timeout' });
+    return reply(504, { error: 'timeout', tried });
   } finally {
     clearTimeout(timer);
   }
