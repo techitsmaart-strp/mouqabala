@@ -364,7 +364,8 @@ async function explain() {
   mentorSay(UI[coachLang].hint, `${v.focus}\n${v.hint}`);
   chat.push({ role: 'mentor', text: `${v.focus} ${v.hint}` });
   mentorBusy = false;
-  await speakLine(`${v.focus} ${v.hint.replace(/•\s*/g, '').replace(/\n+/g, '. ')}`, 'mentor');
+  // Spoken: just the one-sentence explanation, like a whisper; the points stay written in the panel.
+  await speakLine(v.focus || v.hint.replace(/•\s*/g, ''), 'mentor');
 }
 $('hintBtn').addEventListener('click', async () => { interrupt(); await explain(); if (inSession && !busy) listener?.resume(); });
 
