@@ -1,7 +1,7 @@
 import './style.css';
 import { Officer, type Look } from './avatar';
 import { speak, stopSpeaking, canListen, speakNatural, stopNatural, Listener, micLevel, type ListenState, prefetchVoice } from './speech';
-import { TRACKS, LIMITS, PROFILE_KEYS, COACH_LANGS, emptyProfile, clean, isRepeatRequest, isExplainRequest, isRtl, type CoachLang, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
+import { TRACKS, plan, LIMITS, PROFILE_KEYS, COACH_LANGS, emptyProfile, clean, isRepeatRequest, isExplainRequest, isRtl, type CoachLang, type ChatLine, type Outcome, questionsAsked, lastOfficer, type TrackId, type Level, type Action, type Profile, type Turn, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type ReportReply } from './shared';
 import { offlineNext, offlineHint, offlineExample, offlineReport, offlineMentor } from './offline';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -13,6 +13,17 @@ let level: Level = 'neutral';
 let mode: 'practice' | 'exam' = 'practice';
 let coachLang: CoachLang = 'darija';
 let mentorBusy = false;
+/** Picks this session's optional questions, so each practice run is a little different. */
+let seed = 1;
+/** The side conversation with the mentor, sent back so it remembers what was said. */
+let chat: ChatLine[] = [];
+/** Who the microphone is talking to right now. */
+let talkTo: 'officer' | 'mentor' = 'officer';
+let speaking = false;
+let interrupted = false;
+let outcome: Outcome = 'neutral';
+/** Speech recognition language for each mentor language. */
+const COACH_SPEECH: Record<CoachLang, string> = { darija: 'ar-MA', fr: 'fr-FR', en: 'en-US', ar: 'ar-SA' };
 let profile: Profile = emptyProfile();
 let history: Turn[] = [];
 let snapshots: Turn[][] = [];
@@ -27,7 +38,8 @@ let inSession = false;
 const str = (v: unknown, max = 1200) => clean(v, max);
 const int = (v: unknown) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
 const strArr = (v: unknown, n = 6) => (Array.isArray(v) ? v.slice(0, n).map((x) => str(x, 400)).filter(Boolean) : []);
-const asNext = (o: Record<string, unknown>): NextReply => ({ say: str(o.say, 600), feedback: str(o.feedback, 400), done: o.done === true });
+const OUTCOMES: Outcome[] = ['approved', 'refused', 'pending', 'neutral'];
+const asNext = (o: Record<string, unknown>): NextReply => ({ say: str(o.say, 600), done: o.done === true, outcome: OUTCOMES.find((x) => x === o.outcome) ?? 'neutral' });
 const asHint = (o: Record<string, unknown>): HintReply => ({ focus: str(o.focus, 300), hint: str(o.hint, 600) });
 const asExample = (o: Record<string, unknown>): ExampleReply => ({ example: str(o.example, 1200) });
 const asReport = (o: Record<string, unknown>): ReportReply => {
@@ -43,7 +55,7 @@ const asReport = (o: Record<string, unknown>): ReportReply => {
 
 async function ask(action: Action, message = ''): Promise<Record<string, unknown> | null> {
   if (offline) return null;
-  const body: OfficerRequest = { track, level, coachLang, action, message, profile, history: history.slice(-LIMITS.turns) };
+  const body: OfficerRequest = { track, level, coachLang, action, message, seed, profile, history: history.slice(-LIMITS.turns), chat: chat.slice(-LIMITS.chat) };
   try {
     const ctrl = new AbortController();
     // A live turn that takes too long falls back to the built-in officer, so the interview never stalls.
@@ -62,7 +74,7 @@ function setOffline(v: boolean) {
   $('mode').innerHTML = v ? '<span class="badge">Mode essentiel · coach hors ligne</span>' : '';
 }
 
-const req = (action: Action, message = ''): OfficerRequest => ({ track, level, coachLang, action, message, profile, history });
+const req = (action: Action, message = ''): OfficerRequest => ({ track, level, coachLang, action, message, seed, profile, history, chat });
 
 /* ---------- setup ---------- */
 const GROUP = { france: 'France', europe: 'Europe', usa: 'États-Unis' } as const;
@@ -121,8 +133,9 @@ function show(id: 'setup' | 'room' | 'report') {
 }
 
 function progress() {
-  const n = Math.min(LIMITS.questions + 1, questionsAsked(history));
-  $('progress').innerHTML = Array.from({ length: LIMITS.questions + 1 }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
+  const total = plan(TRACKS[track], seed).length + 2;
+  const n = Math.min(total, questionsAsked(history));
+  $('progress').innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
 }
 
 function setState(s: 'speaking' | 'listening' | 'thinking' | 'idle') {
@@ -132,15 +145,40 @@ function setState(s: 'speaking' | 'listening' | 'thinking' | 'idle') {
   $('officerState').textContent = { speaking: fr ? 'parle' : 'speaking', listening: fr ? 'vous écoute' : 'listening', thinking: fr ? 'réfléchit…' : 'thinking…', idle: fr ? 'en ligne' : 'online' }[s];
 }
 
-async function say(text: string) {
+/** Speak one line, as the officer or as the mentor. Anyone can cut in: speaking over it stops it, like in a call. */
+async function speakLine(text: string, who: 'officer' | 'mentor') {
   listener?.pause();
-  setState('thinking');
+  speaking = true; interrupted = false;
+  const off = who === 'officer';
+  if (off) setState('thinking');
   let started = false;
-  const natural = offline ? false : await speakNatural(text, track, (v) => { if (!started) { started = true; setState('speaking'); } officer?.level(v); });
-  officer?.level(-1);
-  if (!natural) { setState('speaking'); await speak(text, TRACKS[track].speechLang, () => officer?.syllable()); }
-  setState('listening');
-  if (!busy && inSession) listener?.resume();
+  const opts = off ? {} : { who: 'mentor' as const, lang: coachLang };
+  const natural = offline ? false : await speakNatural(text, track, (v) => { if (!off) return; if (!started) { started = true; setState('speaking'); } officer?.level(v); }, opts);
+  if (off) officer?.level(-1);
+  if (!natural && !interrupted) {
+    if (off) setState('speaking');
+    await speak(text, off ? TRACKS[track].speechLang : COACH_SPEECH[coachLang], () => { if (off) officer?.syllable(); });
+  }
+  speaking = false;
+  if (off) setState('listening');
+}
+
+/** Stop whoever is talking: the applicant started speaking, tapped the call, or pressed Space. */
+function interrupt() {
+  if (!speaking) return;
+  interrupted = true;
+  stopNatural(); stopSpeaking();
+}
+
+async function say(text: string) {
+  await speakLine(text, 'officer');
+  if (!busy && inSession && talkTo === 'officer') listener?.resume();
+}
+
+/** The officer's last question, without the formalities said before it (fingerprints, oath). */
+function lastQuestion(): string {
+  const q = lastOfficer(history); const p = TRACKS[track].prefix;
+  return p && q.startsWith(p) ? q.slice(p.length) : q;
 }
 
 /* ---------- live microphone (meeting style) ---------- */
@@ -153,9 +191,16 @@ const MIC_TEXT: Record<ListenState, [string, string]> = {
   denied: ['Accès au micro refusé : autorisez-le dans votre navigateur, ou écrivez vos réponses.', 'Microphone access denied: allow it in your browser, or type your answers.'],
   unsupported: ['Ce navigateur ne permet pas la conversation vocale : écrivez vos réponses. Chrome ou Edge sont recommandés.', 'This browser does not support voice conversation: type your answers. Chrome or Edge recommended.'],
 };
+const MENTOR_MIC: Record<CoachLang, string> = {
+  darija: 'كتهضر مع المنتور · المقابلة متوقفة. هضر عادي، وتقدر تقاطعو.',
+  fr: 'Vous parlez au mentor · l’entretien est en pause. Parlez librement, vous pouvez l’interrompre.',
+  en: 'You are talking to the mentor · the interview is paused. Speak freely; you can interrupt.',
+  ar: 'أنت تتحدث مع المرشد · المقابلة متوقفة. تحدث بحرية، ويمكنك مقاطعته.',
+};
 function micState(s: ListenState) {
   const fr = TRACKS[track].lang === 'fr';
-  $('micStatus').textContent = (MIC_TEXT[s] ?? MIC_TEXT.listening)[fr ? 0 : 1];
+  $('micStatus').textContent = talkTo === 'mentor' && (s === 'listening' || s === 'hearing') ? MENTOR_MIC[coachLang] : (MIC_TEXT[s] ?? MIC_TEXT.listening)[fr ? 0 : 1];
+  $('micStatus').setAttribute('dir', talkTo === 'mentor' && isRtl(coachLang) ? 'rtl' : 'ltr');
   const btn = $('micBtn');
   btn.classList.toggle('muted', s === 'muted' || s === 'denied');
   btn.classList.toggle('hearing', s === 'hearing');
@@ -166,6 +211,12 @@ function micState(s: ListenState) {
 }
 
 /* ---------- the mentor: a side conversation in the language the applicant chose ---------- */
+const CHIPS: Record<CoachLang, { explain: string; example: string; again: string; talk: string; back: string; reply: string; placeholder: string }> = {
+  darija: { explain: 'شرح ليا السؤال', example: 'جواب نموذجي', again: 'عاود السؤال', talk: 'هضر مع المنتور', back: 'رجع للمقابلة', reply: 'جواب', placeholder: 'كتب ولا لصق رسالة للمنتور…' },
+  fr: { explain: 'Expliquer la question', example: 'Exemple de réponse', again: 'Reposer la question', talk: 'Parler au mentor', back: 'Reprendre l’entretien', reply: 'Réponse', placeholder: 'Écrivez ou collez un message pour le mentor…' },
+  en: { explain: 'Explain the question', example: 'Example answer', again: 'Ask it again', talk: 'Talk to the mentor', back: 'Back to the interview', reply: 'Reply', placeholder: 'Write or paste a message for the mentor…' },
+  ar: { explain: 'اشرح لي السؤال', example: 'إجابة نموذجية', again: 'أعد السؤال', talk: 'تحدث مع المرشد', back: 'العودة إلى المقابلة', reply: 'رد', placeholder: 'اكتب أو الصق رسالة للمرشد…' },
+};
 const UI: Record<CoachLang, { mentor: string; me: string; tip: string; hint: string; example: string; retry: string; exampleNote: string; strengths: string; improve: string; lang: string }> = {
   darija: { mentor: 'المنتور', me: 'أنا', tip: 'ملاحظة', hint: 'توضيح', example: 'جواب نموذجي', retry: 'عاود جاوب على نفس السؤال، وطبّق النصيحة.', exampleNote: 'استلهم منو بالكلمات ديالك، وعمّر اللي بين [ ] بالمعلومات الحقيقية ديالك.', strengths: 'نقاط القوة', improve: 'شنو خاصك تخدم عليه', lang: 'الدارجة' },
   fr: { mentor: 'Mentor', me: 'Moi', tip: 'Conseil', hint: 'Explication', example: 'Exemple de réponse', retry: 'Reprenez la même question en appliquant le conseil.', exampleNote: 'Inspirez-vous-en avec vos propres mots, et complétez les crochets avec vos vrais éléments.', strengths: 'Points forts', improve: 'À travailler', lang: 'Français' },
@@ -208,7 +259,8 @@ function liveText(text: string) {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 
 async function startRoom() {
-  history = []; snapshots = [];
+  history = []; snapshots = []; chat = []; talkTo = 'officer'; outcome = 'neutral';
+  seed = crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
   const t = TRACKS[track];
   $('roomTitle').textContent = t.label;
   $('roomSub').textContent = `${t.place} · ${{ friendly: 'bienveillant', neutral: 'neutre', tough: 'exigeant' }[level]} · ${mode === 'practice' ? 'entraînement' : 'examen blanc'}`;
@@ -216,16 +268,21 @@ async function startRoom() {
   $('helpPanel').classList.toggle('hidden', mode === 'exam');
   coach('');
   $('mentorLang').textContent = UI[coachLang].lang;
-  $<HTMLTextAreaElement>('mentorMsg').placeholder = { darija: 'كتب ولا لصق رسالة للمنتور…', fr: 'Écrivez ou collez un message pour le mentor…', en: 'Write or paste a message for the mentor…', ar: 'اكتب أو الصق رسالة للمرشد…' }[coachLang];
+  const C = CHIPS[coachLang];
+  $<HTMLTextAreaElement>('mentorMsg').placeholder = C.placeholder;
+  $('hintBtn').textContent = C.explain; $('exampleBtn').textContent = C.example; $('retryBtn').textContent = C.again;
+  $('mentorTalkLabel').textContent = C.talk; $('mentorTalk').classList.remove('on');
+  for (const id of ['hintBtn', 'exampleBtn', 'retryBtn', 'mentorTalk']) $(id).setAttribute('dir', isRtl(coachLang) ? 'rtl' : 'ltr');
+  $('room').classList.remove('with-mentor');
   $('mentorMsg').setAttribute('dir', isRtl(coachLang) ? 'rtl' : 'ltr');
   $('transcript').innerHTML = ''; liveText('');
   $('micBtn').classList.remove('hidden', 'muted', 'hearing');
   $<HTMLTextAreaElement>('answer').placeholder = t.lang === 'fr' ? 'Vos paroles s’affichent ici en direct. Vous pouvez aussi écrire.' : 'Your words appear here live. You can also type.';
   endSession();
   inSession = true;
-  listener = new Listener(t.speechLang, (text) => liveText(text), (text) => void sendAnswer(text), micState);
+  listener = new Listener(t.speechLang, (text) => liveText(text), (text) => void (talkTo === 'mentor' ? toMentor(text, true) : sendAnswer(text)), micState);
   listener.start();
-  if (canListen()) { micState('paused'); void micLevel((v) => $('micBtn').style.setProperty('--lvl', v.toFixed(2))).then((stop) => { if (inSession) stopLevel = stop; else stop(); }); }
+  if (canListen()) { micState('paused'); void micLevel(onMicLevel).then((stop) => { if (inSession) stopLevel = stop; else stop(); }); }
   else micState('unsupported');
   officer?.destroy();
   officer = new Officer($('officer'), TRACKS[track].look as Look, true);
@@ -241,14 +298,14 @@ async function nextTurn() {
   const data = questionsAsked(history) === 0 ? null : await ask('next');
   const r = data ? asNext(data) : offlineNext(req('next'));
   const reply = r.say ? r : offlineNext(req('next'));
-  if (mode === 'practice' && reply.feedback) mentorSay(UI[coachLang].tip, reply.feedback);
+  outcome = reply.outcome;
   history.push({ role: 'officer', text: reply.say });
   renderNotes();
   progress();
   await say(reply.say);
   busy = false; lockControls(false);
   if (reply.done) { window.setTimeout(() => void finish(), 900); return; }
-  if (inSession) listener?.resume();
+  if (inSession && talkTo === 'officer') listener?.resume();
 }
 
 function lockControls(v: boolean) {
@@ -268,19 +325,19 @@ async function sendAnswer(raw: string) {
   if (mode === 'practice' && isExplainRequest(text) && questionsAsked(history) > 0) {
     meSay(text);
     await explain();
-    if (inSession) listener?.resume();
+    if (inSession && talkTo === 'officer') listener?.resume();
     return;
   }
   // Misheard? Just ask: the officer repeats the question, and nothing is scored.
   if ((isRepeatRequest(text) || isExplainRequest(text)) && questionsAsked(history) > 0) {
     addNote('candidate', text);
     const fr = TRACKS[track].lang === 'fr';
-    const again = `${fr ? 'Bien sûr.' : 'Of course.'} ${lastOfficer(history)}`;
+    const again = `${fr ? 'Bien sûr.' : 'Sure.'} ${lastQuestion()}`;
     addNote('officer', again);
     busy = true; lockControls(true);
     await say(again);
     busy = false; lockControls(false);
-    if (inSession) listener?.resume();
+    if (inSession && talkTo === 'officer') listener?.resume();
     return;
   }
   snapshots.push(history.slice());
@@ -297,6 +354,7 @@ $('answer').addEventListener('keydown', (e) => {
 
 window.addEventListener('pagehide', () => { endSession(); stopNatural(); stopSpeaking(); });
 
+/** The mentor explains the officer's last question, out loud, in the applicant's language. */
 async function explain() {
   if (mentorBusy) return; mentorBusy = true;
   mentorTyping();
@@ -304,9 +362,11 @@ async function explain() {
   const h = d ? asHint(d) : offlineHint(req('hint'));
   const v = h.focus || h.hint ? h : offlineHint(req('hint'));
   mentorSay(UI[coachLang].hint, `${v.focus}\n${v.hint}`);
+  chat.push({ role: 'mentor', text: `${v.focus} ${v.hint}` });
   mentorBusy = false;
+  await speakLine(`${v.focus} ${v.hint.replace(/•\s*/g, '').replace(/\n+/g, '. ')}`, 'mentor');
 }
-$('hintBtn').addEventListener('click', () => void explain());
+$('hintBtn').addEventListener('click', async () => { interrupt(); await explain(); if (inSession && !busy) listener?.resume(); });
 
 $('exampleBtn').addEventListener('click', async () => {
   if (mentorBusy) return; mentorBusy = true;
@@ -315,39 +375,81 @@ $('exampleBtn').addEventListener('click', async () => {
   const x = d ? asExample(d) : offlineExample(req('example'));
   const v = x.example ? x : offlineExample(req('example'));
   mentorSay(UI[coachLang].example, v.example, { example: true });
-  mentorSay(UI[coachLang].tip, UI[coachLang].exampleNote);
   mentorBusy = false;
 });
 
 $('retryBtn').addEventListener('click', async () => {
   if (busy) return;
+  interrupt();
   const prev = snapshots.pop();
-  if (!prev) { $<HTMLTextAreaElement>('answer').focus(); return; }
-  history = prev;
-  renderNotes();
-  progress();
-  mentorSay(UI[coachLang].tip, UI[coachLang].retry);
-  await say(lastOfficer(history));
+  if (prev) { history = prev; renderNotes(); progress(); }
+  await say(lastQuestion());
 });
 
-/* Free conversation with the mentor: questions, pasted drafts, comments. */
-async function toMentor(raw: string) {
+/* The mentor is a person in the call: talk to them by voice or text, interrupt them, and come back to the interview. */
+async function toMentor(raw: string, spoken = false) {
   const text = clean(raw, LIMITS.turn);
-  if (!text || mentorBusy) return;
+  if (!text) { if (talkTo === 'mentor') listener?.resume(); return; }
+  interrupt();
+  while (mentorBusy) await new Promise((r) => window.setTimeout(r, 120));
   mentorBusy = true;
+  liveText('');
   meSay(text);
   mentorTyping();
   const d = await ask('mentor', text);
-  const reply = d ? str(d.reply, 1500) : '';
-  mentorSay({ darija: 'جواب', fr: 'Réponse', en: 'Reply', ar: 'رد' }[coachLang], reply || offlineMentor(req('mentor', text)).reply);
+  const reply = (d ? str(d.reply, 1500) : '') || offlineMentor(req('mentor', text)).reply;
+  chat.push({ role: 'me', text }, { role: 'mentor', text: reply });
+  mentorSay(CHIPS[coachLang].reply, reply);
   mentorBusy = false;
+  if (spoken || talkTo === 'mentor') await speakLine(reply, 'mentor');
+  if (inSession && !busy && (talkTo === 'mentor' || !spoken)) listener?.resume();
 }
 $('mentorForm').addEventListener('submit', (e) => { e.preventDefault(); const ta = $<HTMLTextAreaElement>('mentorMsg'); void toMentor(ta.value); ta.value = ''; });
 $('mentorMsg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $<HTMLFormElement>('mentorForm').requestSubmit(); } });
 
+/** Switch the microphone between the officer and the mentor. The interview waits while you talk to the mentor. */
+async function setTalkTo(to: 'officer' | 'mentor') {
+  if (to === talkTo || !inSession) return;
+  interrupt();
+  while (busy) await new Promise((r) => window.setTimeout(r, 120));
+  talkTo = to;
+  const m = to === 'mentor';
+  $('room').classList.toggle('with-mentor', m);
+  $('mentorTalk').classList.toggle('on', m);
+  $('mentorTalk').setAttribute('aria-pressed', String(m));
+  $('mentorTalkLabel').textContent = m ? CHIPS[coachLang].back : CHIPS[coachLang].talk;
+  liveText('');
+  listener?.setLang(m ? COACH_SPEECH[coachLang] : TRACKS[track].speechLang);
+  if (m) { setState('idle'); listener?.resume(); return; }
+  // Back in the interview: the officer picks up where they left off.
+  const fr = TRACKS[track].lang === 'fr';
+  const back = `${fr ? 'Bien. Je reprends :' : 'Alright. Back to my question:'} ${lastQuestion()}`;
+  addNote('officer', back);
+  busy = true; lockControls(true);
+  await say(back);
+  busy = false; lockControls(false);
+  if (inSession) listener?.resume();
+}
+$('mentorTalk').addEventListener('click', () => void setTalkTo(talkTo === 'mentor' ? 'officer' : 'mentor'));
+
+/* Barge-in: talking over the officer or the mentor stops them, like in a real call. The mic stream has echo
+   cancellation, so their own voice coming out of the speakers does not count. Tap the call or press Space too. */
+let loud = 0;
+function onMicLevel(v: number) {
+  $('micBtn').style.setProperty('--lvl', v.toFixed(2));
+  if (!speaking || listener?.muted) { loud = 0; return; }
+  loud = v > 0.5 ? loud + 1 : Math.max(0, loud - 1);
+  if (loud > 14) { loud = 0; interrupt(); }
+}
+document.querySelector('.stage')?.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('button')) interrupt(); });
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement).tagName;
+  if (e.code === 'Space' && speaking && tag !== 'TEXTAREA' && tag !== 'INPUT' && tag !== 'BUTTON') { e.preventDefault(); interrupt(); }
+});
+
 $('micBtn').addEventListener('click', () => { if (listener) listener.setMuted(!listener.muted); });
 
-function endSession() { inSession = false; listener?.stop(); listener = null; stopLevel?.(); stopLevel = null; }
+function endSession() { inSession = false; talkTo = 'officer'; listener?.stop(); listener = null; stopLevel?.(); stopLevel = null; }
 
 $('camBtn').addEventListener('click', async () => {
   try {
@@ -376,7 +478,9 @@ function renderReport(r: ReportReply) {
   const v = $('verdict');
   const [cls, label] = r.overall >= 80 ? ['stamp--green', 'Prêt'] : r.overall >= 60 ? ['stamp--gold', 'Presque prêt'] : ['', 'À retravailler'];
   v.className = `stamp verdict land ${cls}`;
+  const decision = { approved: 'Décision simulée : visa approuvé', refused: 'Décision simulée : refus 214(b)', pending: 'Décision simulée : 221(g), document demandé', neutral: '' }[outcome];
   v.innerHTML = `<small>Mouqabala · bilan</small>${label}<small>${r.overall} / 100</small>`;
+  $('decision').textContent = decision; $('decision').classList.toggle('hidden', !decision);
   requestAnimationFrame(() => arc.setAttribute('stroke-dashoffset', String(327 - (327 * r.overall) / 100)));
   const labels: [keyof ReportReply['scores'], string][] = [['clarity', 'Clarté'], ['coherence', 'Cohérence'], ['confidence', 'Assurance'], ['concision', 'Concision']];
   $('bars').innerHTML = labels.map(([k, l]) => `<div class="bar"><span>${l}</span><i><span data-w="${r.scores[k]}" style="width:0"></span></i><b>${r.scores[k]}</b></div>`).join('');

@@ -247,6 +247,17 @@ textarea.input { min-height: 84px; resize: vertical; border: 1.5px solid var(--l
 .chip { min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(200,162,74,.45); background: transparent; color: var(--paper); font-size: 13.5px; font-weight: 500; }
 .chip:hover { background: rgba(200,162,74,.14); }
 .chip[disabled] { opacity: .45; }
+.talk { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 46px; margin-bottom: 12px; border-radius: 999px; border: 0; background: var(--gold); color: var(--green); font-weight: 600; font-size: 15px; }
+.talk svg { width: 18px; height: 18px; }
+.talk:hover { background: var(--gold-2, #e2c57a); }
+.talk.on { background: var(--paper); box-shadow: 0 0 0 3px rgba(200,162,74,.55); }
+.talk.on svg { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.18); } }
+/* Talking to the mentor: the interview visibly waits. */
+.with-mentor .call { filter: saturate(.35) brightness(.8); transition: filter .3s; }
+.with-mentor .mentor { box-shadow: 0 0 0 2px var(--gold); }
+.decision { margin-top: 10px; font-family: var(--mono); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--stamp); }
+.stage { cursor: default; }
 .thread { list-style: none; padding: 0; display: grid; gap: 10px; margin-top: 12px; max-height: 300px; overflow-y: auto; scroll-behavior: smooth; }
 .thread:empty { display: none; }
 .thread li { padding: 12px 14px; border-radius: 12px; font-size: 15px; line-height: 1.7; white-space: pre-line; }

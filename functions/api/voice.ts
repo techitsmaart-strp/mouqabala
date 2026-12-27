@@ -1,10 +1,18 @@
 /// <reference types="@cloudflare/workers-types" />
-import { TRACKS, clean, type TrackId } from '../../src/shared';
+import { TRACKS, COACH_LANGS, clean, type TrackId, type CoachLang } from '../../src/shared';
 
 interface Env { GEMINI_API_KEY?: string; GEMINI_TTS_MODEL?: string }
 
 /* Natural voices from Gemini TTS: one per interviewer. */
 const VOICE = { laurent: 'Kore', daniels: 'Charon' } as const;
+/** The mentor has its own warm voice, and speaks the language the applicant chose. */
+const MENTOR_VOICE = 'Sulafat';
+const MENTOR_STYLE: Record<CoachLang, string> = {
+  darija: 'Say this in natural Moroccan Darija, warmly and casually, like a friend talking on a video call:',
+  fr: 'Dis ceci en français, chaleureusement et naturellement, comme un ami en visio :',
+  en: 'Say this warmly and naturally, like a friend on a video call:',
+  ar: 'Say this in clear Modern Standard Arabic, warmly and naturally, like a friendly coach on a video call:',
+};
 const STYLE = {
   fr: 'Lis ce texte comme une responsable d’entretien française, posée, professionnelle et bienveillante, à un rythme naturel :',
   en: 'Read this as a calm, professional US consular officer, clear and neutral, at a natural pace:',
@@ -46,12 +54,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   try { body = (await request.json()) as Record<string, unknown>; } catch { return json(400, { error: 'json' }); }
   const track = (Object.keys(TRACKS) as TrackId[]).find((t) => t === body.track);
   const text = clean(body.text, 700);
+  const mentor = body.who === 'mentor';
+  const lang: CoachLang = COACH_LANGS.find((c) => c === body.lang) ?? 'darija';
   if (!track || !text) return json(400, { error: 'input' });
   if (!env.GEMINI_API_KEY) return json(503, { error: 'offline' });
 
   const t = TRACKS[track];
   // Same sentence, same voice: serve it from the cache instead of paying for it again.
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${t.look}|${t.lang}|${text}`)))).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mentor ? `mentor|${lang}|${text}` : `${t.look}|${t.lang}|${text}`)))).map((b) => b.toString(16).padStart(2, '0')).join('');
   const cacheKey = new Request(`https://voice.local/${digest}.wav`);
   const cache = (caches as unknown as { default: Cache }).default;
   const cached = await cache.match(cacheKey);
@@ -62,8 +72,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const timer = setTimeout(() => ctrl.abort(), 25_000);
   try {
     const payload = JSON.stringify({
-      contents: [{ parts: [{ text: `${STYLE[t.lang]}\n${text}` }] }],
-      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE[t.look] } } } },
+      contents: [{ parts: [{ text: `${mentor ? MENTOR_STYLE[lang] : STYLE[t.lang]}\n${text}` }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: mentor ? MENTOR_VOICE : VOICE[t.look] } } } },
     });
     const models = env.GEMINI_TTS_MODEL ? [env.GEMINI_TTS_MODEL] : working ? [working, ...MODELS.filter((x) => x !== working)] : MODELS;
     let res: Response | null = null;
@@ -71,7 +81,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
         method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: payload,
       });
-      if (res.status !== 404) { if (res.ok) working = m; break; }
+      if (![404, 429, 500, 503].includes(res.status)) { if (res.ok) working = m; break; }
     }
     if (!res || !res.ok) return json(502, { error: 'upstream', status: res?.status ?? 0 });
     const data = (await res.json()) as { candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[] };

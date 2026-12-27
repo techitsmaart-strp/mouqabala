@@ -1,5 +1,5 @@
 /* Offline coach: used when the AI service is unavailable. Deterministic, honest, and clearly labelled in the UI. */
-import { TRACKS, LIMITS, questionsAsked, type CoachLang, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type MentorReply, type ReportReply, type Turn, type Topic, type Profile } from './shared';
+import { TRACKS, plan, questionsAsked, type Q, type Outcome, type CoachLang, type OfficerRequest, type NextReply, type HintReply, type ExampleReply, type MentorReply, type ReportReply, type Turn, type Topic, type Profile } from './shared';
 
 type L3 = 'darija' | 'fr' | 'en';
 const L = (c: CoachLang): L3 => (c === 'ar' ? 'darija' : c);
@@ -85,26 +85,58 @@ const TIPS: Record<L3, { short: string; long: string; filler: string; why: strin
   en: { short: 'A bit short: add a clear reason or a specific example.', long: 'A bit long: focus on two or three ideas.', filler: 'Fewer "um"s: take a breath before answering.', why: 'Add the "why": give the reason, not just the fact.' },
 };
 
+/** Where the interview stands, read from the transcript: planned questions asked so far, and the last one. */
+function where(r: OfficerRequest): { plan: Q[]; asked: number; last: Q | null; lastWasFollow: boolean } {
+  const p = plan(TRACKS[r.track], r.seed);
+  const lines = r.history.filter((h) => h.role === 'officer').map((h) => h.text).slice(1); // the greeting is not a question
+  let asked = 0; let last: Q | null = null; let lastWasFollow = false;
+  for (const text of lines) {
+    const f = p.find((q) => q.follow && text.endsWith(q.follow));
+    if (f) { last = f; lastWasFollow = true; continue; }
+    last = p[asked] ?? last; asked++; lastWasFollow = false;
+  }
+  return { plan: p, asked, last, lastWasFollow };
+}
+
 /** Topic of the question the officer asked last. */
 export function currentTopic(r: OfficerRequest): Topic {
-  const asked = questionsAsked(r.history);
-  if (asked <= 1) return 'intro';
-  return TRACKS[r.track].questions[asked - 2]?.topic ?? 'purpose';
+  if (questionsAsked(r.history) <= 1) return 'intro';
+  return where(r).last?.topic ?? 'purpose';
 }
+
+/** A short or evasive answer: a real officer digs in with a follow-up. */
+const VAGUE = /^(yes|no|oui|non|ok|okay|maybe|peut-être|i don'?t know|je (ne )?sais pas|business|tourism|tourisme|visit|study|études)\W*$/i;
+export const isVague = (a: string) => a.split(/\s+/).filter(Boolean).length < 7 || VAGUE.test(a.trim());
+
+/** Simulated decision from the answers, used when the AI is unavailable. */
+function decide(r: OfficerRequest): Outcome {
+  const t = TRACKS[r.track];
+  if (!t.decides) return 'neutral';
+  const answers = r.history.filter((h) => h.role === 'candidate').slice(1);
+  const weak = answers.filter((a) => isVague(a.text)).length;
+  if (answers.length && weak / answers.length <= 0.34) return 'approved';
+  const ratio = weak / Math.max(1, answers.length);
+  if (t.closing.pending && (ratio <= 0.6 || !t.closing.refused)) return 'pending';
+  return t.closing.refused ? 'refused' : 'neutral';
+}
+
+const ACK = { fr: ['', 'D’accord. ', 'Très bien. ', '', 'Je vois. '], en: ['', 'Okay. ', 'Alright. ', '', 'I see. '] } as const;
 
 export function offlineNext(r: OfficerRequest): NextReply {
   const t = TRACKS[r.track];
-  const asked = questionsAsked(r.history);
-  const feedback = asked === 0 ? '' : tip(r.history, r.coachLang);
-  if (asked === 0) return { say: t.intro, feedback, done: false };
-  if (asked > Math.min(LIMITS.questions, t.questions.length)) return { say: t.closing, feedback, done: true };
-  return { say: t.questions[asked - 1]?.q ?? t.closing, feedback, done: false };
+  if (questionsAsked(r.history) === 0) return { say: t.intro, done: false, outcome: 'neutral' };
+  const w = where(r);
+  const answer = [...r.history].reverse().find((h) => h.role === 'candidate')?.text ?? '';
+  if (w.last?.follow && !w.lastWasFollow && w.asked > 0 && isVague(answer)) return { say: w.last.follow, done: false, outcome: 'neutral' };
+  const next = w.plan[w.asked];
+  if (!next) { const o = decide(r); return { say: t.closing[o] ?? t.closing.neutral, done: true, outcome: o }; }
+  const ack = w.asked === 0 ? t.prefix : ACK[t.lang][(r.seed + w.asked) % ACK[t.lang].length] ?? '';
+  return { say: ack + next.q, done: false, outcome: 'neutral' };
 }
 
-/** The mentor only speaks up when the answer needs work. */
-function tip(h: Turn[], c: CoachLang): string {
+/** Kept for the report: what a mentor would say about one answer. */
+function tip(a: string, c: CoachLang): string {
   const T = TIPS[L(c)];
-  const a = [...h].reverse().find((x) => x.role === 'candidate')?.text ?? '';
   const words = a.split(/\s+/).filter(Boolean).length;
   if (words < 8) return T.short;
   if (words > 120) return T.long;
@@ -181,7 +213,7 @@ export function offlineReport(r: OfficerRequest): ReportReply {
     scores: { clarity: avg, coherence: Math.max(0, avg - 5), confidence: avg, concision: Math.min(100, avg + 5) },
     strengths: REP[L(r.coachLang)].strengths,
     improve: REP[L(r.coachLang)].improve,
-    answers: pairs.map((p, i) => ({ question: p.q, verdict: (s[i] ?? 0) >= 80 ? 'good' : (s[i] ?? 0) >= 65 ? 'ok' : 'weak', tip: (s[i] ?? 0) >= 80 ? REP[L(r.coachLang)].good : REP[L(r.coachLang)].more })),
+    answers: pairs.map((p, i) => ({ question: p.q, verdict: (s[i] ?? 0) >= 80 ? 'good' : (s[i] ?? 0) >= 65 ? 'ok' : 'weak', tip: tip(p.a, r.coachLang) || REP[L(r.coachLang)].good })),
   };
 }
 
@@ -202,9 +234,9 @@ export function offlineMentor(r: OfficerRequest): MentorReply {
     return { reply: `${head}\n${notes.length ? notes.map((n) => '• ' + n).join('\n') : ok}\n\n${tail}` };
   }
   const t = {
-    darija: 'المنتور الذكي ماخدامش دابا، ولكن تقدر: تضغط "Indice" باش نشرح ليك السؤال، "Exemple de réponse" باش تشوف جواب نموذجي، ولا تلصق هنا الجواب ديالك ونقراه ليك.',
-    fr: 'Le mentor IA n’est pas encore activé. En attendant : « Indice » explique la question, « Exemple de réponse » propose une réponse modèle, et vous pouvez coller ici votre réponse pour que je la relise.',
-    en: 'The AI mentor is not enabled yet. Meanwhile: "Indice" explains the question, "Exemple de réponse" gives a model answer, and you can paste your answer here for me to review.',
+    darija: 'دابا خدام بالوضع الأساسي. ضغط "شرح ليا السؤال" باش نفسر ليك شنو باغي، ولا "جواب نموذجي"، ولا قول ليا الجواب ديالك ونراجعو معاك.',
+    fr: 'Je fonctionne en mode essentiel pour le moment. Touchez « Expliquer la question » ou « Exemple de réponse », ou dites-moi votre réponse et je la relis avec vous.',
+    en: 'I am in essential mode right now. Tap "Explain the question" or "Example answer", or tell me your answer and I will go over it with you.',
   } as const;
   return { reply: t[lang] };
 }

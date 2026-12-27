@@ -69,25 +69,31 @@ let voiceMisses = 0;
 
 /** Fetch a line's audio ahead of time (the greeting, for example) so it plays instantly. */
 export function prefetchVoice(text: string, track: string) {
-  const key = `${track}|${text}`;
+  const key = `officer||${track}|${text}`;
   if (audioCache.has(key) || voiceMisses >= 2) return;
   void fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text }) })
     .then(async (res) => { if (res.ok && (res.headers.get('content-type') ?? '').startsWith('audio/')) audioCache.set(key, URL.createObjectURL(await res.blob())); else voiceMisses++; })
     .catch(() => undefined);
 }
 let current: HTMLAudioElement | null = null;
+/** Bumped by stopNatural: a line still loading when someone interrupts is dropped instead of played late. */
+let cancelled = 0;
 let actx: AudioContext | null = null;
 
 /** Plays the officer's line with the natural voice. Resolves false if it could not be played (caller falls back). */
-export async function speakNatural(text: string, track: string, onLevel: (v: number) => void): Promise<boolean> {
-  const key = `${track}|${text}`;
+/** Who is talking: the officer (track voice) or the mentor (its own voice, in the language the applicant chose). */
+export interface VoiceOpts { who?: 'officer' | 'mentor'; lang?: string }
+
+export async function speakNatural(text: string, track: string, onLevel: (v: number) => void, opts: VoiceOpts = {}): Promise<boolean> {
+  const key = `${opts.who ?? 'officer'}|${opts.lang ?? ''}|${track}|${text}`;
+  const token = cancelled;
   let url = audioCache.get(key);
   if (!url) {
     try {
       if (voiceMisses >= 2) return false;
       const ctrl = new AbortController();
       const t = window.setTimeout(() => ctrl.abort(), VOICE_WAIT_MS);
-      const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text }), signal: ctrl.signal });
+      const res = await fetch('/api/voice', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ track, text, who: opts.who ?? 'officer', lang: opts.lang }), signal: ctrl.signal });
       if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('audio/')) { window.clearTimeout(t); voiceMisses++; return false; }
       url = URL.createObjectURL(await res.blob());
       window.clearTimeout(t);
@@ -95,6 +101,7 @@ export async function speakNatural(text: string, track: string, onLevel: (v: num
       voiceMisses = 0;
     } catch { voiceMisses++; return false; }
   }
+  if (token !== cancelled) return true;
   return new Promise((resolve) => {
     const a = new Audio(url);
     current = a;
@@ -110,13 +117,15 @@ export async function speakNatural(text: string, track: string, onLevel: (v: num
     } catch { /* no analyser: lips use the fallback rhythm */ }
     const done = (ok: boolean) => { cancelAnimationFrame(raf); onLevel(0); if (current === a) current = null; resolve(ok); };
     a.onended = () => done(true);
+    // Interrupted (the applicant started talking): the line is over.
+    a.onpause = () => done(true);
     a.onerror = () => done(false);
     void actx?.resume();
     a.play().catch(() => done(false));
   });
 }
 
-export function stopNatural() { current?.pause(); current = null; }
+export function stopNatural() { cancelled++; current?.pause(); current = null; }
 
 /* ---------- hands-free conversation, like a video call ----------
    The mic stays open for the whole session. Recognition is paused while the officer speaks (so it does not
@@ -149,6 +158,9 @@ export class Listener {
     else if (this.open) this.spawn();
     else this.onState('paused');
   }
+  /** Switch recognition language, e.g. from the interview language to the mentor's. */
+  setLang(lang: string) { if (lang === this.lang) return; this.lang = lang; if (this.rec) this.spawn(); }
+  get listening() { return this.open && !this.muted; }
   /** Typing takes over: stop auto-sending until the next question. */
   holdForTyping() { this.clearTimers(); this.kill(); this.open = false; }
   private clearTimers() { window.clearTimeout(this.silence); window.clearTimeout(this.restart); }

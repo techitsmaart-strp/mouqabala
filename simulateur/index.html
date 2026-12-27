@@ -109,6 +109,10 @@
             </div>
             <div class="panel mentor" id="helpPanel">
               <h3>Votre mentor <span class="mentor__lang" id="mentorLang"></span></h3>
+              <button class="talk" type="button" id="mentorTalk" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                <span id="mentorTalkLabel">Parler au mentor</span>
+              </button>
               <div class="chips">
                 <button class="chip" type="button" id="hintBtn">Indice</button>
                 <button class="chip" type="button" id="exampleBtn">Exemple de réponse</button>
@@ -133,6 +137,7 @@
         <h1 id="reportTitle">Voici où <em>vous en êtes.</em></h1>
         <div class="panel">
           <span class="stamp verdict hidden" id="verdict" aria-live="polite"></span>
+          <p class="decision hidden" id="decision"></p>
           <div class="report__top">
             <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" fill="none" stroke="#ebe3d1" stroke-width="10"/><circle id="ringArc" cx="60" cy="60" r="52" fill="none" stroke="#0f3a2c" stroke-width="10" stroke-linecap="round" stroke-dasharray="327" stroke-dashoffset="327" transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1.2s ease"/><text id="ringTxt" x="60" y="68" text-anchor="middle" font-family="Instrument Serif, serif" font-size="40" fill="#17201c">0</text></svg>
             <div class="bars" id="bars"></div>
