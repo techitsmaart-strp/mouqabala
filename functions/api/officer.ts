@@ -142,26 +142,31 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const r = parsed.value;
   const t = task(r);
-  // Busy or retired models are skipped: Flash first, then the previous Flash, then Flash-Lite.
-  const models = env.GEMINI_MODEL ? [env.GEMINI_MODEL] : ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
-  const ctrl = new AbortController();
-  // Live turns must feel like a conversation: short budget and little thinking. The report can take longer.
+  // Live turns must feel like a conversation: the fast Flash-Lite model first, with almost no thinking.
+  // The final report can take longer and uses the stronger Flash models first. Busy or retired models are skipped.
   const live = r.action !== 'report';
-  const timer = setTimeout(() => ctrl.abort(), live ? 12_000 : 25_000);
+  const models = env.GEMINI_MODEL ? [env.GEMINI_MODEL]
+    : live ? ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'] : ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+  const deadline = Date.now() + (live ? 12_000 : 25_000);
   /** Which models were tried, with status and time: returned on failure, never contains the key or the text. */
   const tried: string[] = [];
   try {
-    const body = (thinking: boolean) => JSON.stringify({
+    const level = (m: string) => (!live ? 'medium' : m.includes('lite') ? 'minimal' : 'low');
+    const body = (m: string, thinking: boolean) => JSON.stringify({
       systemInstruction: { parts: [{ text: t.system }] },
       contents: [{ role: 'user', parts: [{ text: `${transcript(r)}\n\nTASK\n${t.text}` }] }],
       generationConfig: {
         temperature: live ? 0.8 : 0.3, responseMimeType: 'application/json', responseSchema: t.schema,
-        ...(thinking ? { thinkingConfig: { thinkingLevel: live ? 'low' : 'medium' } } : {}),
+        ...(thinking ? { thinkingConfig: { thinkingLevel: level(m) } } : {}),
       },
     });
-    const call = (m: string, thinking: boolean) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
-      method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY ?? '' }, body: body(thinking),
-    });
+    // Each model gets a slice of the time left, so one slow model cannot use up the whole turn.
+    const call = (m: string, thinking: boolean) => {
+      const left = deadline - Date.now();
+      return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
+        method: 'POST', signal: AbortSignal.timeout(Math.max(500, Math.min(left, live ? 6_000 : 20_000))), headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY ?? '' }, body: body(m, thinking),
+      });
+    };
     let res: Response | null = null;
     for (const m of models) {
       const t0 = Date.now();
@@ -169,11 +174,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         res = await call(m, true);
         // A model that refuses the thinking setting answers 400: ask it again with its defaults.
         if (res.status === 400) res = await call(m, false);
-      } catch { tried.push(`${m}:abort:${Date.now() - t0}ms`); throw new Error('timeout'); }
+      } catch { tried.push(`${m}:timeout:${Date.now() - t0}ms`); res = null; if (Date.now() < deadline - 800) continue; break; }
       tried.push(`${m}:${res.status}:${Date.now() - t0}ms`);
-      if (![404, 429, 500, 503].includes(res.status)) break;
+      if (![404, 429, 500, 503].includes(res.status) || Date.now() > deadline - 800) break;
     }
-    if (!res) return reply(502, { error: 'upstream', status: 0 });
+    if (!res) return reply(504, { error: 'timeout', tried });
     if (!res.ok) return reply(502, { error: 'upstream', status: res.status, tried });
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
@@ -183,7 +188,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return reply(200, out);
   } catch {
     return reply(504, { error: 'timeout', tried });
-  } finally {
-    clearTimeout(timer);
   }
 };
