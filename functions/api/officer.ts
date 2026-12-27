@@ -8,7 +8,7 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 
 /* ---------- prompts ---------- */
 const COACH_TEXT = {
-  darija: 'Moroccan Darija written in Arabic script, keeping common French or English terms as Moroccans say them',
+  darija: 'Moroccan Darija, always written in Arabic script even when the applicant writes in Latin letters (arabizi), keeping common French or English terms as Moroccans say them',
   fr: 'clear, simple French',
   en: 'clear, simple English',
   ar: 'clear, simple Modern Standard Arabic',
